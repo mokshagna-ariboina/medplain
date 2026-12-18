@@ -129,7 +129,7 @@ Medplan/
 │   ├── organizer_data.py, paths.py, cli.py, __main__.py
 │   ├── templates/                # index.html, clinician_login.html
 │   └── static/                   # medplain.css, medplain.js, Noto Sans Telugu fonts + OFL.txt
-├── tests/                        # 341 backend pytest tests & synthetic fixtures
+├── tests/                        # 344 backend pytest tests & synthetic fixtures
 └── patient-app/
     ├── package.json, package-lock.json, app.json, .env.example, LICENSE
     ├── assets/fridge-sheets/patient-b.pdf
@@ -308,7 +308,7 @@ The full verification suite was executed cleanly against the repository:
 
 | Check | Exact Command | Observed Result |
 | --- | --- | --- |
-| **Backend tests** | `.\.venv\Scripts\python.exe -m pytest -q` | **341 passed, 0 failed** (1 httpx/starlette deprecation warning) |
+| **Backend tests** | `.\.venv\Scripts\python.exe -m pytest -q` | **344 passed, 0 failed** (1 httpx/starlette deprecation warning) |
 | **Backend linter** | `.\.venv\Scripts\python.exe -m ruff check .` | **All checks passed!** |
 | **Python packages** | `.\.venv\Scripts\python.exe -m pip check` | **No broken requirements found.** |
 | **Patient app tests** | `Set-Location patient-app; node --test tests\*.test.mjs` | **39 passed, 0 failed** |

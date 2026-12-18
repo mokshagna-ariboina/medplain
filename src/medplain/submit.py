@@ -24,6 +24,8 @@ from medplain.timing import (
     _date_as_iso,
     _discharge_date_as_iso,
     _instruction_category,
+    extract_explicit_clock_times,
+    medication_explicit_times,
 )
 from medplain.translate_te import translate_plan_items
 
@@ -127,6 +129,10 @@ def _medication_how_to_take(medication: Medication) -> str:
         parts.append(route_text)
     if medication.frequency:
         parts.append(medication.frequency)
+    explicit_times = medication_explicit_times(medication)
+    frequency_times = set(extract_explicit_clock_times(medication.frequency or ""))
+    if explicit_times and not set(explicit_times).issubset(frequency_times):
+        parts.append(f"at {', '.join(explicit_times)}")
     if medication.with_food is True:
         parts.append("with food")
     elif medication.with_food is False:
@@ -160,6 +166,19 @@ def _submission_duration(medication: Medication) -> str:
     return ""
 
 
+def _submission_medication_timing(medication: Medication) -> str:
+    """Build care_plan.medicines[].timing from source-explicit clock times and food cues."""
+    parts: list[str] = []
+    explicit_times = medication_explicit_times(medication)
+    if explicit_times:
+        parts.append(", ".join(explicit_times))
+    if medication.with_food is True:
+        parts.append("with food")
+    elif medication.with_food is False:
+        parts.append("without food")
+    return "; ".join(parts)
+
+
 def _prediction_object(
     summary_id: str,
     source_text: str,
@@ -178,13 +197,7 @@ def _prediction_object(
                 "name": medication.name,
                 "dose": normalize_medication_dose(medication.dose) or "",
                 "frequency": medication.frequency or "",
-                "timing": (
-                    "with food"
-                    if medication.with_food is True
-                    else "without food"
-                    if medication.with_food is False
-                    else ""
-                ),
+                "timing": _submission_medication_timing(medication),
                 "duration": duration,
                 "how_to_take_plain": _medication_how_to_take(medication),
             }
@@ -192,19 +205,16 @@ def _prediction_object(
 
     activity: list[str] = []
     other_advice: list[str] = []
-    for item in [
-        *plan.other_advice,
-        *plan.lifestyle_advice,
-        *plan.condition_on_discharge,
-    ]:
-        if item.text not in other_advice:
-            other_advice.append(item.text)
-    for instruction in plan.instructions:
-        destination = _instruction_category(source_text, instruction.source_quote)
+    for item in [*plan.other_advice, *plan.lifestyle_advice, *plan.instructions]:
+        destination = _instruction_category(source_text, item.source_quote or item.text)
         if destination == "activity":
-            activity.append(instruction.text)
-        elif instruction.text not in other_advice:
-            other_advice.append(instruction.text)
+            if item.text not in activity and item.text not in other_advice:
+                activity.append(item.text)
+        elif item.text not in other_advice and item.text not in activity:
+            other_advice.append(item.text)
+    for item in plan.condition_on_discharge:
+        if item.text not in other_advice and item.text not in activity:
+            other_advice.append(item.text)
 
     follow_ups = []
     discharge_date = _discharge_date_as_iso(source_text)
@@ -409,8 +419,38 @@ def _plain_text_required_items(plan: CarePlan) -> list[str]:
     return list(dict.fromkeys(required))
 
 
+def _normalize_comparison_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _canonicalize_comparison_dates(value: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        return _date_as_iso(match.group(0)) or match.group(0)
+
+    return _DATE_CANDIDATE.sub(_replace, value)
+
+
+def _plain_text_item_present(
+    item: str,
+    canonical_text: str,
+) -> bool:
+    candidate = _canonicalize_comparison_dates(
+        _normalize_comparison_text(item)
+    ).strip(".,;: ")
+    if not candidate:
+        return True
+    prefix = r"(?<![A-Za-z0-9])" if candidate[0].isalnum() else ""
+    suffix = r"(?![A-Za-z0-9])" if candidate[-1].isalnum() else ""
+    return re.search(f"{prefix}{re.escape(candidate)}{suffix}", canonical_text) is not None
+
+
 def _plain_text_missing_items(plan: CarePlan, text: str) -> list[str]:
-    return [item for item in _plain_text_required_items(plan) if item not in text]
+    canonical_text = _canonicalize_comparison_dates(_normalize_comparison_text(text))
+    return [
+        item
+        for item in _plain_text_required_items(plan)
+        if not _plain_text_item_present(item, canonical_text)
+    ]
 
 
 def _plain_text_prompt(

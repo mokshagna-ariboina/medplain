@@ -50,15 +50,27 @@ _DISCHARGE_DATE_CONTEXT = re.compile(
     re.IGNORECASE,
 )
 _ACTIVITY_OR_INSTRUCTIONS = re.compile(
-    r"^\s*(?P<label>ACTIVITY\s+AND\s+LIMITATIONS|DISCHARGE\s+INSTRUCTIONS)"
-    r"\s*[:,-]",
-    re.IGNORECASE | re.MULTILINE,
+    r"^\s*(?P<label>"
+    r"(?i:ACTIVITY(?:\s+(?:AND\s+LIMITATIONS|ADVICE|RESTRICTIONS))?|"
+    r"DISCHARGE\s+(?:INSTRUCTIONS|MEDICATIONS|ADVICE)|"
+    r"DIET|FOLLOW[\s-]?UPS?|WOUND\s+CARE|WARNING\s+SIGNS|RED\s+FLAGS|"
+    r"STOP\s+MEDIC(?:ATIONS|INES)|MEDICATIONS|CONDITION\s+ON\s+DISCHARGE|"
+    r"OTHER\s+ADVICE|LIFESTYLE\s+ADVICE|GENERAL\s+INSTRUCTIONS)"
+    r"\s*[:,-]|"
+    r"[A-Z][A-Z0-9\s/&()-]{2,}\s*:[ \t]*$)",
+    re.MULTILINE,
 )
 _ACTIVITY_KEYWORD = re.compile(
     r"\b(?:walk(?:s|ed|ing)?|ambulation|mobilis(?:e|ed|ing|ation)|"
-    r"mobiliz(?:e|ed|ing|ation)|exercise(?:s|d|ing)?|physiotherapy|stairs|"
-    r"lift(?:ing)?|squat(?:s|ting)?|stand(?:s|ing)?|sit(?:s|ting)?|"
-    r"take\s+(?:(?:a|some)\s+)?rest|rest\s+as\s+needed|sleep\s+position)\b",
+    r"mobiliz(?:e|ed|ing|ation)|exercise(?:s|d|ing)?|physiotherapy|physio|"
+    r"stairs|lift(?:ing)?|squat(?:s|ting)?|stand(?:s|ing)?|sit(?:s|ting)?|"
+    r"weight[\s-]*bearing|nwb|bed\s+rest|"
+    r"(?:strenuous|heavy|vigorous)\s+(?:activity|activities|exertion|work)|"
+    r"(?:complete|adequate|strict)\s+rest|"
+    r"take\s+(?:(?:a|some)\s+)?rest|rest\s+as\s+needed|"
+    r"rest\s+(?:at\s+home|for\s+\d+|when\s+tired|"
+    r"the\s+(?:limb|leg|arm|joint|knee|ankle|foot|back))|"
+    r"sleep\s+position)\b",
     re.IGNORECASE,
 )
 
@@ -113,12 +125,13 @@ def _discharge_date_as_iso(source_text: str) -> str | None:
 
 
 def _instruction_category(source_text: str, quote: str) -> str:
-    quote_start = source_text.find(quote)
-    if quote_start < 0:
+    if not quote:
         return "other_advice"
+    quote_start = source_text.find(quote) if source_text else -1
     last_label = None
-    for match in _ACTIVITY_OR_INSTRUCTIONS.finditer(source_text, 0, quote_start):
-        last_label = match.group("label").casefold()
+    if quote_start >= 0:
+        for match in _ACTIVITY_OR_INSTRUCTIONS.finditer(source_text, 0, quote_start):
+            last_label = match.group("label").casefold()
     if (last_label and last_label.startswith("activity")) or _ACTIVITY_KEYWORD.search(quote):
         return "activity"
     return "other_advice"

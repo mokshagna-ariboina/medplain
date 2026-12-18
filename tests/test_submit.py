@@ -1152,3 +1152,290 @@ def test_dose_review_flags_second_amount_after_self_correction() -> None:
     assert submit._medicine_dose_conflicts(
         plan, "Spironolactone: Take one 2.5 mg pill, wait, one 25 mg tablet."
     ) == ["Spironolactone: unexpected dose(s) 2.5 mg"]
+
+
+def test_prediction_classifies_activity_across_advice_sources_without_dropping() -> None:
+    summary = (
+        "Type 2 diabetes.\n"
+        "DISCHARGE ADVICE:\n"
+        "Strict non-weight bearing on operated leg; use walker or crutches.\n"
+        "NWB operated limb (walker / crutches).\n"
+        "Avoid lifting weights over 5 kg.\n"
+        "Bed rest for 2 days.\n"
+        "Daily morning weight.\n"
+        "Check weight every morning.\n"
+        "Do prescribed physiotherapy exercises twice daily.\n"
+        "Avoid squatting or prolonged sitting.\n"
+        "Avoid climbing stairs for 2 weeks.\n"
+        "Walk daily for 15 minutes.\n"
+        "Keep surgical site clean and dry.\n"
+        "CONDITION ON DISCHARGE:\n"
+        "Afebrile and walking with support at discharge.\n"
+    )
+    plan = CarePlan.model_validate(
+        {
+            "diagnosis_summary": {"text": "Type 2 diabetes.", "source_quote": "Type 2 diabetes."},
+            "medications": [],
+            "warnings": [],
+            "follow_ups": [],
+            "instructions": [
+                {
+                    "text": "Avoid climbing stairs for 2 weeks.",
+                    "source_quote": "Avoid climbing stairs for 2 weeks.",
+                },
+                {
+                    "text": "Walk daily for 15 minutes.",
+                    "source_quote": "Walk daily for 15 minutes.",
+                },
+                {
+                    "text": "Keep surgical site clean and dry.",
+                    "source_quote": "Keep surgical site clean and dry.",
+                },
+            ],
+            "lifestyle_advice": [
+                {
+                    "text": "Do prescribed physiotherapy exercises twice daily.",
+                    "source_quote": "Do prescribed physiotherapy exercises twice daily.",
+                },
+                {
+                    "text": "Avoid squatting or prolonged sitting.",
+                    "source_quote": "Avoid squatting or prolonged sitting.",
+                },
+                {
+                    "text": "Walk daily for 15 minutes.",
+                    "source_quote": "Walk daily for 15 minutes.",
+                },
+            ],
+            "other_advice": [
+                {
+                    "text": "Strict non-weight bearing on operated leg; use walker or crutches.",
+                    "source_quote": (
+                        "Strict non-weight bearing on operated leg; use walker or crutches."
+                    ),
+                },
+                {
+                    "text": "NWB operated limb (walker / crutches).",
+                    "source_quote": "NWB operated limb (walker / crutches).",
+                },
+                {
+                    "text": "Avoid lifting weights over 5 kg.",
+                    "source_quote": "Avoid lifting weights over 5 kg.",
+                },
+                {
+                    "text": "Bed rest for 2 days.",
+                    "source_quote": "Bed rest for 2 days.",
+                },
+                {
+                    "text": "Daily morning weight.",
+                    "source_quote": "Daily morning weight.",
+                },
+                {
+                    "text": "Check weight every morning.",
+                    "source_quote": "Check weight every morning.",
+                },
+            ],
+            "condition_on_discharge": [
+                {
+                    "text": "Afebrile and walking with support at discharge.",
+                    "source_quote": "Afebrile and walking with support at discharge.",
+                }
+            ],
+        },
+        context={"source_text": summary},
+    )
+
+    prediction = submit._prediction_object("H2S-ACT-1", summary, plan, "Plain EN", "Telugu")
+    activity = prediction["care_plan"]["activity"]
+    other_advice = prediction["care_plan"]["other_advice"]
+
+    assert activity == [
+        "Strict non-weight bearing on operated leg; use walker or crutches.",
+        "NWB operated limb (walker / crutches).",
+        "Avoid lifting weights over 5 kg.",
+        "Bed rest for 2 days.",
+        "Do prescribed physiotherapy exercises twice daily.",
+        "Avoid squatting or prolonged sitting.",
+        "Walk daily for 15 minutes.",
+        "Avoid climbing stairs for 2 weeks.",
+    ]
+    assert other_advice == [
+        "Daily morning weight.",
+        "Check weight every morning.",
+        "Keep surgical site clean and dry.",
+        "Afebrile and walking with support at discharge.",
+    ]
+
+
+def test_prediction_medication_timing_preserves_explicit_source_times_only() -> None:
+    summary = (
+        "Hypertension.\n"
+        "Tab Amlodipine 5 mg once daily at 08:00 for 30 days.\n"
+        "Tab Metformin 500 mg at 08:00 and 20:00 with food for 14 days.\n"
+        "Tab Pantoprazole 40 mg OD empty stomach for 7 days.\n"
+        "Tab Atorvastatin 10 mg BD for 30 days.\n"
+        "Tab Paracetamol 500 mg SOS for fever with food.\n"
+    )
+    plan = CarePlan.model_validate(
+        {
+            "diagnosis_summary": {"text": "Hypertension.", "source_quote": "Hypertension."},
+            "medications": [
+                {
+                    "name": "Amlodipine",
+                    "dose": "5 mg",
+                    "frequency": "once daily",
+                    "explicit_times": ["08:00"],
+                    "with_food": None,
+                    "duration_days": 30,
+                    "duration_text": "30 days",
+                    "source_quote": "Tab Amlodipine 5 mg once daily at 08:00 for 30 days.",
+                },
+                {
+                    "name": "Metformin",
+                    "dose": "500 mg",
+                    "frequency": "twice daily",
+                    "explicit_times": ["08:00", "20:00"],
+                    "with_food": True,
+                    "duration_days": 14,
+                    "duration_text": "14 days",
+                    "source_quote": (
+                        "Tab Metformin 500 mg at 08:00 and 20:00 with food for 14 days."
+                    ),
+                },
+                {
+                    "name": "Pantoprazole",
+                    "dose": "40 mg",
+                    "frequency": "OD",
+                    "explicit_times": [],
+                    "confirmed_times": ["07:00"],
+                    "with_food": False,
+                    "duration_days": 7,
+                    "duration_text": "7 days",
+                    "source_quote": "Tab Pantoprazole 40 mg OD empty stomach for 7 days.",
+                },
+                {
+                    "name": "Atorvastatin",
+                    "dose": "10 mg",
+                    "frequency": "BD",
+                    "explicit_times": [],
+                    "with_food": None,
+                    "duration_days": 30,
+                    "duration_text": "30 days",
+                    "source_quote": "Tab Atorvastatin 10 mg BD for 30 days.",
+                },
+                {
+                    "name": "Paracetamol",
+                    "dose": "500 mg",
+                    "frequency": "SOS",
+                    "explicit_times": ["08:00"],
+                    "with_food": True,
+                    "source_quote": "Tab Paracetamol 500 mg SOS for fever with food.",
+                },
+            ],
+            "warnings": [],
+            "follow_ups": [],
+            "lifestyle_advice": [],
+        },
+        context={"source_text": summary},
+    )
+
+    prediction = submit._prediction_object("H2S-TIME-1", summary, plan, "Plain EN", "Telugu")
+    meds = prediction["care_plan"]["medicines"]
+
+    assert meds[0]["timing"] == "08:00"
+    assert meds[0]["how_to_take_plain"] == "Take 5 mg once daily at 08:00 for 30 days."
+    assert meds[1]["timing"] == "08:00, 20:00; with food"
+    assert (
+        meds[1]["how_to_take_plain"]
+        == "Take 500 mg twice daily at 08:00, 20:00 with food for 14 days."
+    )
+    assert meds[2]["frequency"] == "OD"
+    assert meds[2]["timing"] == "without food"
+    assert "07:00" not in meds[2]["how_to_take_plain"]
+    assert meds[3]["frequency"] == "BD"
+    assert meds[3]["timing"] == ""
+    assert meds[4]["frequency"] == "SOS"
+    assert meds[4]["timing"] == "with food"
+    assert "08:00" not in meds[4]["how_to_take_plain"]
+
+
+def test_plain_text_missing_items_recognizes_date_whitespace_and_punctuation_only() -> None:
+    summary = (
+        "Type 2 diabetes.\n"
+        "Tab Metformin 500 mg twice daily for 7 days.\n"
+        "Tab Pan 40 mg once daily for 14 days.\n"
+        "Review in OPD on 18.05.2026 and 31-Jul-26.\n"
+        "Tab Pan 5 mg twice a day till review.\n"
+    )
+    plan = CarePlan.model_validate(
+        {
+            "diagnosis_summary": {"text": "Type 2 diabetes.", "source_quote": "Type 2 diabetes."},
+            "medications": [
+                {
+                    "name": "Metformin",
+                    "dose": "500  mg",
+                    "frequency": "twice daily.",
+                    "duration_days": 7,
+                    "duration_text": "7 days",
+                    "source_quote": "Tab Metformin 500 mg twice daily for 7 days.",
+                },
+                {
+                    "name": "Pan",
+                    "dose": "40 mg",
+                    "frequency": "once daily",
+                    "duration_days": 14,
+                    "duration_text": "14 days",
+                    "source_quote": "Tab Pan 40 mg once daily for 14 days.",
+                },
+            ],
+            "warnings": [],
+            "follow_ups": [
+                {
+                    "when": "2026-05-18",
+                    "instruction": "Review in OPD on 18.05.2026 and 31-Jul-26.",
+                    "source_quote": "Review in OPD on 18.05.2026 and 31-Jul-26.",
+                }
+            ],
+            "lifestyle_advice": [],
+        },
+        context={"source_text": summary},
+    )
+
+    faithful_text = (
+        "Take Metformin 500 mg\ntwice daily, for 7 days.\n"
+        "Take Pan 40 mg once daily for 14 days.\n"
+        "Visit clinic on 2026-05-18 and 2026-07-31."
+    )
+    assert submit._plain_text_missing_items(plan, faithful_text) == []
+
+    wrong_date_text = (
+        "Take Metformin 500 mg twice daily for 7 days.\n"
+        "Take Pan 40 mg once daily for 14 days.\n"
+        "Visit clinic on 2026-05-19 and 2026-07-31."
+    )
+    assert "18.05.2026" in submit._plain_text_missing_items(plan, wrong_date_text)
+
+    drifted_plan = CarePlan.model_validate(
+        {
+            "diagnosis_summary": {"text": "Type 2 diabetes.", "source_quote": "Type 2 diabetes."},
+            "medications": [
+                {
+                    "name": "Pan",
+                    "dose": "5 mg",
+                    "frequency": "twice a day",
+                    "duration_text": "till review",
+                    "source_quote": "Tab Pan 5 mg twice a day till review.",
+                }
+            ],
+            "warnings": [],
+            "follow_ups": [],
+            "lifestyle_advice": [],
+        },
+        context={"source_text": summary},
+    )
+    drifted_text = "Take Pantoprazole 25 mg twice daily until your next check."
+    assert submit._plain_text_missing_items(drifted_plan, drifted_text) == [
+        "Pan",
+        "5 mg",
+        "twice a day",
+        "till review",
+    ]
