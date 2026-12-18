@@ -10,10 +10,10 @@ MedPlan separates codebase responsibilities across four distinct concerns:
 
 | Layer | Backend Modules (`src/medplain/`) | Patient App (`patient-app/src/`) |
 | --- | --- | --- |
-| **A. Interface** | `web.py` (FastAPI routes, CSRF/session auth, Pydantic request/response DTOs), `cli.py`, `templates/`, `static/` | `app/` routes (`login.tsx`, `(tabs)/plan.tsx`, `timetable.tsx`, `fridge-sheet.tsx`, `voice.tsx`), `components/PatientScreen.tsx` |
-| **B. Core Logic** | `planner.py`, `timing.py`, `check.py`, `safety.py`, `render_english.py`, `render_telugu.py`, `render_utils.py`, `telugu_terms.py`, `translate_te.py`, `readability.py`, `provenance.py`, `fridge_sheet.py`, `submit.py` | `carePlanBundle.ts`, `planSections.ts`, `fridgeSheetPdf.ts`, `timetableClassification.ts`, `notificationPlanner.ts`, `hooks/planLanguage.ts`, `speechText.ts`, `patientCopy.ts` |
-| **C. Data + AI** | `schema.py` (`CarePlan`), `model.py` (Gemini/Groq/Ollama router + response cache), `patient_store.py` (JSONL account repository), `review.py` (JSONL audit logs), `organizer_data.py`, `paths.py` | `demoAccounts.ts`, `data/*.json`, `state/SessionContext.tsx`, `notificationService.ts` (Expo Notifications + AsyncStorage adapters) |
-| **D. Tests** | `tests/` (extraction, schema, timing, faithfulness, translation, readability, provenance, review, store, API, PDF) | `patient-app/tests/` (API parsing, care-plan rendering, fridge-sheet PDF resolution, held/revoked state, timetable classification, notification eligibility, speech) |
+| **A. Interface** | `web.py` (FastAPI routes, CSRF/session auth, Pydantic request/response DTOs), `cli.py`, `templates/`, `static/` | `app/` routes (`+html.tsx`, `+not-found.tsx`, `login.tsx`, `(tabs)/_layout.tsx`, `plan.tsx`, `timetable.tsx`, `fridge-sheet.tsx`, `voice.tsx`), `components/PatientScreen.tsx` |
+| **B. Core Logic** | `planner.py`, `timing.py`, `check.py`, `safety.py`, `render_english.py`, `render_telugu.py`, `render_utils.py`, `telugu_terms.py`, `translate_te.py`, `readability.py`, `provenance.py`, `fridge_sheet.py`, `submit.py` | `accountNavigation.ts`, `carePlanBundle.ts`, `planSections.ts`, `fridgeSheetPdf.ts`, `timetableClassification.ts`, `notificationPlanner.ts`, `hooks/planLanguage.ts`, `speechText.ts`, `patientCopy.ts` |
+| **C. Data + AI** | `schema.py` (`CarePlan`, `Medication`), `model.py` (Gemini/Groq/Ollama router + response cache), `patient_store.py` (JSONL account repository with soft-delete tombstones), `review.py` (JSONL audit logs), `organizer_data.py`, `paths.py` | `demoAccounts.ts`, `data/*.json`, `state/SessionContext.tsx`, `notificationService.ts` (Expo Notifications + AsyncStorage adapters) |
+| **D. Tests** | `tests/` (extraction, schema, timing, faithfulness, translation, readability, provenance, confirmed times, review, store, API, dashboard navigation, PDF) | `patient-app/tests/` (navigation/isolation, API parsing, care-plan rendering, fridge-sheet PDF resolution, held/revoked/deleted state, timetable classification, notification eligibility/timezone, speech) |
 
 **Key decoupling boundaries:**
 - Core clinical rules (`planner.py`, `timing.py`, `check.py`, `readability.py`, `provenance.py`) have zero FastAPI or HTTP dependencies and run deterministically in unit tests.
@@ -55,7 +55,7 @@ stateDiagram-v2
     Extracted --> FlaggedHeld: Faithfulness or translation issue detected
 
     FlaggedHeld --> Editable: Clinician inspects provenance & readability
-    Editable --> Verified: POST /correct resolves issue
+    Editable --> Verified: POST /correct resolves issue or confirms clock times
     Editable --> FlaggedHeld: Issues remain
     FlaggedHeld --> SignedOffReleased: POST /review records named reviewer + note
 
@@ -65,9 +65,12 @@ stateDiagram-v2
 
     AssignedReady --> Revoked: POST /patients/{id}/revoke
     Revoked --> AssignedReady: POST /patients/{id}/restore (if verified/reviewed)
+    AssignedReady --> SoftDeleted: POST /patients/{id}/delete (tombstone; non-restorable)
+    Revoked --> SoftDeleted: POST /patients/{id}/delete
 ```
 
-- **Patient protection guarantee:** Whenever `patient_store.patient_generation()` sees `revoked == True` or an unreviewed `verified == False` record, `GET /api/patients` returns `status: "failed"` with **no** `english`, `telugu`, `timetable`, `pdf`, or `carePlan` keys. When a clinician later revokes an already-released account, the patient app's next refresh immediately replaces stale verified state with the held screen.
+- **Patient protection guarantee:** Whenever `patient_store.patient_generation()` sees `revoked == True`, `deleted == True`, or an unreviewed `verified == False` record, deleted accounts are omitted from active lists and `/api/patients`, while held/revoked accounts return `status: "failed"` with **no** `english`, `telugu`, `timetable`, `pdf`, or `carePlan` keys. When a clinician revokes or deletes an already-released account, the patient app's next refresh immediately clears stale verified state (or logs out deleted accounts) and cancels reminders.
+- **Post-assignment navigation safety:** After `POST /assign` succeeds (`index.html`), the confirmation box provides navigation-only links (`Back to Dashboard` -> `GET /`, `View Assigned Patients` -> `#assigned-accounts`) rather than buttons tied to form submission, preventing duplicate account creation.
 
 ---
 
@@ -82,12 +85,14 @@ flowchart TD
     G2 -->|true| FILTER[Filter Medications via notificationPlanner.ts]
     FILTER --> EX1{SOS / PRN / as_needed?}
     EX1 -->|Yes| SKIP1[Excluded]
-    EX1 -->|No| EX2{timingSource == explicit_clock\nand valid HH:MM?}
+    EX1 -->|No| EX2{timingSource is explicit_clock\nor clinician_confirmed with HH:MM?}
     EX2 -->|No e.g. OD/BD/TDS inferred| SKIP2[Excluded]
     EX2 -->|Yes| EX3{Active local date window?}
     EX3 -->|Expired| SKIP3[Excluded]
-    EX3 -->|Valid| SCHED[Compute stable signature & schedule\nvia notificationService.ts with generic text]
+    EX3 -->|Valid| SCHED[Compute tz-aware signature & schedule\nvia notificationService.ts with generic text]
 ```
+
+- **Timezone handling:** `notificationPlanner.ts` builds local calendar trigger dates without UTC conversion or hardcoded `Asia/Kolkata` offsets, and `getLocalTimezoneKey(now)` includes zone/UTC offset in the schedule signature while `SessionContext.tsx` listens for `AppState` `'active'` transitions so timezone shifts cleanly cancel stale triggers and reschedule in the device's new local time.
 
 ---
 

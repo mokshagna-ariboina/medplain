@@ -1,177 +1,166 @@
 # MedPlan (`medplain`)
 
-**MedPlan** is a bilingual (English + Telugu) hospital discharge-summary processing and patient-care application built for **Zenith 2K26 — Healthcare Challenge HC-02**.
+**MedPlan** is a bilingual (English + Telugu) hospital discharge-summary processing and patient-care application developed for **Zenith 2K26 — Healthcare Challenge HC-02 ("Discharge Summary to Patient-Understandable Care Plan")**.
 
-It extracts structured clinical instructions from free-text hospital discharge summaries, ties every clinical fact to a verbatim quote in the original summary, validates patient-facing renders for faithfulness, computes transparent linguistic readability scores, enforces a clinician review and revocation safety gate, and delivers approved plans, printable fridge sheets, voice playback, medication timetables, and conservative opt-in reminders in an Expo React Native patient app.
+It converts clinical discharge summaries into structured, plain-language patient care plans grounded in verbatim source quotes, checks rendered English and Telugu plans for faithfulness (never adding, dropping, or inventing medical instructions), computes transparent linguistic readability assessments, enforces clinician review/correction/revocation gates, and delivers approved plans, medication timetables, single-page fridge sheets, voice playback, and opt-in local reminders in an Expo React Native patient app.
 
-> **Prototype notice:** MedPlan is a hackathon prototype designed for synthetic or properly authorized test summaries. It is not clinically validated or certified as a medical device, and must not replace professional clinical judgment.
+> **Clinician-assisting prototype notice:** MedPlan is positioned strictly as a clinician-assisting workflow with human-in-the-loop review and safety escalation, built for synthetic/authorised test data. It is not clinically validated or certified as a medical device.
 
 ---
 
 ## Table of Contents
 
-- [Problem Statement & Who It Serves](#problem-statement--who-it-serves)
-- [Features](#features)
-- [System Architecture Overview](#system-architecture-overview)
+- [HC-02 Problem Statement & Solution](#hc-02-problem-statement--solution)
+- [Features (Clinician & Patient)](#features-clinician--patient)
+- [System Architecture](#system-architecture)
 - [Technology Stack](#technology-stack)
-- [Repository Layout & Module Responsibilities](#repository-layout--module-responsibilities)
-- [End-to-End Data Flow](#end-to-end-data-flow)
-- [HTTP API Endpoints](#http-api-endpoints)
+- [Repository & Submission ZIP Structure](#repository--submission-zip-structure)
 - [Fresh-Clone Setup (Windows PowerShell)](#fresh-clone-setup-windows-powershell)
-- [Environment Configuration](#environment-configuration)
-- [Data Storage Locations](#data-storage-locations)
-- [Running the Applications & CLI](#running-the-applications--cli)
-- [Testing & Code Quality Commands](#testing--code-quality-commands)
-- [Clinical Safety, Traceability, Readability & Notifications](#clinical-safety-traceability-readability--notifications)
-- [Security Boundaries & Known Limitations](#security-boundaries--known-limitations)
-- [Team Contributions & Originality](#team-contributions--originality)
-- [Further Documentation](#further-documentation)
+- [Backend & Patient-App Startup](#backend--patient-app-startup)
+- [Environment Configuration & Local Storage](#environment-configuration--local-storage)
+- [End-to-End Demo Workflow](#end-to-end-demo-workflow)
+- [HTTP API Documentation](#http-api-documentation)
+- [Medication Timing & Notification Safeguards](#medication-timing--notification-safeguards)
+- [English & Telugu Translation, Faithfulness & Provenance](#english--telugu-translation-faithfulness--provenance)
+- [Readability Assessment & Fridge Sheet PDF](#readability-assessment--fridge-sheet-pdf)
+- [Verification Commands & Observed Results](#verification-commands--observed-results)
+- [Known Limitations & Security Boundaries](#known-limitations--security-boundaries)
+- [Team Contributions, AI Tools & Licences](#team-contributions-ai-tools--licences)
 
 ---
 
-## Problem Statement & Who It Serves
+## HC-02 Problem Statement & Solution
 
-Hospital discharge summaries are often dense, abbreviation-heavy documents (for example `OD`, `BD`, `TDS`, `SOS`) that patients and caregivers struggle to understand—especially across language barriers such as English and Telugu. Plain LLM summarization introduces hallucination risk (invented doses, guessed clock times, dropped stop-medicine warnings).
+Hospital discharge summaries frequently use terse clinical shorthand (`OD`, `BD`, `TDS`, `SOS`, `x 1/12`, `½-0-½`), brand-embedded strengths, hospital-only inpatient drugs (`used_at_discharge = no`), and compact dosage tables that patients and caregivers struggle to interpret safely across language barriers. Generic summarisation carries unacceptable clinical safety risks: fabricated clock times, altered doses, dropped `STOP` warnings, or mistranslated numbers.
 
-**MedPlan solves this by:**
-1. Grounding every extracted instruction in the original discharge text (`CarePlan` + `source_quote`).
-2. Running deterministic and automated faithfulness verification before release.
-3. Holding unverified or flagged plans behind a clinician review, edit, and revocation gate.
-4. Delivering clear English and Telugu plans, conservative medication timetables, Telugu-capable printable PDF fridge sheets, speech playback, and opt-in local phone reminders.
-
-**Intended users:**
-- **Clinicians / Discharge Reviewers:** Upload summaries in the browser dashboard, inspect source provenance and readability warnings, apply logged corrections, approve flagged plans, or assign/revoke patient accounts.
-- **Patients & Caregivers:** Open the mobile/web patient app to view released English/Telugu instructions, a non-inferred medication timetable, a printable fridge sheet PDF, voice playback, and optional exact-time local notifications.
+**How MedPlan addresses HC-02:**
+1. **Grounded schema extraction (`CarePlan`):** Every clinical item (`diagnosis_summary`, `medications`, `warnings`, `stop_medicines`, `follow_ups`, `diet`, `lifestyle_advice`, `instructions`, `wound_care`, `other_advice`, `allergies`, `restrictions`, `condition_on_discharge`) requires a verbatim `source_quote` substring checked by Pydantic validation.
+2. **Deterministic + guarded multilingual pipeline:** Deterministic English/Telugu rendering (`render_english.py`, `render_telugu.py`) pairs with validated batch Telugu translation (`translate_te.py`) that retains medicine names in Latin script and numbers/dates in Western digits.
+3. **Human-in-the-loop gate & traceability:** Automated faithfulness (`check.py`) and readability (`readability.py`) checks run before release. Flagged outputs stay withheld until a signed-in clinician inspects source provenance (`provenance.py`), records logged edits or confirmed clock times (`/correct`), and signs off (`/review`).
+4. **Patient-facing delivery (`patient-app/`):** Provides the patient-safe structured care plan, conservative non-inferred medication timetable, single-page Telugu + English PDF fridge sheet, OS text-to-speech playback, and opt-in local notifications.
 
 ---
 
-## Features
+## Features (Clinician & Patient)
 
-- **Grounded structured extraction:** Extracts diagnosis summary, medications (`dose`, `route`, `frequency`, `explicit_times`, `duration`, `with_food`, `plain_language_purpose`), stop-medicines, allergies, restrictions, diet, activity, lifestyle, wound care, general instructions, follow-ups (with `when` and `bring` items), other advice, and discharge condition into Pydantic v2 `CarePlan` models.
-- **Bilingual English + Telugu rendering & translation guard:** Renders deterministic English/Telugu structures paired with validated Telugu translations (`translate_te.py`) that preserve digits, drug names, and clinical units.
-- **Faithfulness & safety checker (`check.py`):** Verifies numbers, safety segments, and unused instruction coverage; flags unverified outputs for clinician sign-off.
-- **Clinical traceability & corrections (`provenance.py`):** Maps structured fields back to source sections, optional page markers (`Page N` / `\f`), segment IDs, and verbatim quotes; records timestamped clinician edits while preserving originally extracted values.
-- **Readability assessment (`readability.py`):** Computes separate English and Telugu linguistic readability scores and flags jargon, dense sentences, clinical abbreviations, and untranslated English cues (explicitly labeled as linguistic readability, not medical accuracy).
-- **Clinician oversight dashboard (`web.py` + Jinja2):** Password-authenticated, signed-cookie + CSRF-protected clinician dashboard supporting `.txt` upload/paste, review sign-off, field correction, patient account assignment, and revocation/restoration.
-- **Patient Expo app (`patient-app/`):** Account selection with bundled offline demo plans (Patient A Telugu, Patient B English) and `GET /api/patients` server synchronization, Plan view, safety-partitioned Timetable, PDF Fridge Sheet viewer, Expo Speech playback, and opt-in local medication notifications.
+### Clinician Web Dashboard (`src/medplain/web.py`)
+- Session-cookie and CSRF-protected clinician login/logout (`/clinician/login`, `/clinician/logout`).
+- Paste or `.txt` discharge summary upload (`/run`).
+- English & Telugu faithfulness verification highlighting untraceable tokens and unused safety lines.
+- Separate English (Flesch-Kincaid Grade) and Telugu (akshara & sentence length) readability panels with explicit non-clinical-accuracy disclaimer.
+- Source-to-output provenance panel linking fields to source sections, explicit page numbers (when present in text), segment IDs, and verbatim quotes.
+- Logged clinician corrections (`/correct`) preserving original extracted values alongside session audit history, including dedicated `confirmed_times` entry/clearing (blocked for `SOS`/`PRN` medicines).
+- Clinician sign-off gate (`/review`) and patient account creation (`/assign`) with navigation-only post-assignment links (**Back to Dashboard** and **View Assigned Patients**).
+- Active assigned-patient management supporting Hold/Revoke (`/patients/{id}/revoke`), Restore (`/patients/{id}/restore`), and non-restorable soft-delete with preserved JSONL audit history (`/patients/{id}/delete`).
+
+### Patient App (`patient-app/`)
+- Explicit `"Demo Mode — Select a Synthetic Patient"` account selector supporting bundled offline accounts (**Patient A · తెలుగు**, **Patient B · English**) and live FastAPI server accounts via `GET /api/patients`.
+- Per-session patient isolation with localized header logout (`Log out` / `లాగ్ అవుట్`) returning to `/login` and cancelling active reminders (no in-session account switching control).
+- Held/revoked safety screen translating internal review flags into patient-friendly copy without exposing restricted plan content.
+- Bilingual English/Telugu structured **Plan** view supporting both structured `carePlan` payloads and narrative-only fallback bundles, with mismatch-safe Telugu alignment (`planSections.ts`).
+- Conservative **Timetable** view separating source-explicit clock times and clinician-confirmed reminder times from unscheduled `OD`/`BD`/`TDS` frequencies, `SOS`/`PRN` as-needed medicines, and unmapped intervals.
+- **Fridge sheet** tab opening server-generated base64 PDFs or the bundled Patient B PDF asset (`assets/fridge-sheets/patient-b.pdf`).
+- **Voice** tab (`expo-speech`) with clean paragraph normalization and automatic `Speech.stop()` on patient change, language switch, or screen unmount.
+- Opt-in **Local Medication Notifications** (`expo-notifications`) strictly gated on verified plans and explicit or clinician-confirmed `HH:MM` clock times.
 
 ---
 
-## System Architecture Overview
+## System Architecture
 
 ```mermaid
 flowchart LR
-    C[Clinician Browser] -->|/run, /correct, /review, /assign, /revoke| W[FastAPI Web Interface\nweb.py + Jinja2]
-    W --> P[Core Logic\nplanner, timing, check,\nrender, readability, provenance]
-    P <-->|OpenAI SDK / HTTPX| AI[External LLMs\nGemini -> Groq or Ollama]
-    W <--> PS[JSONL Stores\npatient_store.py & review.py]
+    C[Clinician Browser] -->|/run, /correct, /review, /assign, /patients/*| W[FastAPI Web Interface\nweb.py + Jinja2]
+    W --> P[Core Logic\nplanner, timing, check, render,\nreadability, provenance, fridge_sheet]
+    P <-->|OpenAI SDK / HTTPX| AI[External LLMs\nGemini -> Groq / Ollama fallback]
+    W <--> PS[JSONL Persistence\npatient_store.py & review.py]
     PS -->|.cache/*.jsonl, reviews.jsonl| FS[(Local Disk)]
     P -->|ReportLab + uharfbuzz + Noto Telugu| PDF[Fridge Sheet PDF]
     W -->|GET /api/patients & POST /api/plan| API[Patient JSON API]
     API -->|carePlan, english, telugu, timetable, pdf| APP[Expo Patient App\nSessionContext + Screens]
-    APP --> NOTIF[notificationPlanner.ts\n-> Expo Notifications Local Triggers]
+    APP --> NOTIF[notificationPlanner.ts\n-> Expo Local Triggers]
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed responsibility separation, discharge-processing flowcharts, notification scheduling diagrams, and review/revocation lifecycles.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed layer separation (`Interface`, `Core Logic`, `Data + AI`, `Tests`), pipeline diagrams, review/soft-delete lifecycles, and JSONL trade-off notes.
 
 ---
 
 ## Technology Stack
 
-| Layer | Technologies Used (Verified) |
+| Layer | Technologies Used (Verified in `pyproject.toml`, `.venv`, `patient-app/package.json`) |
 | --- | --- |
-| **Backend Language & Web** | Python >=3.11, FastAPI (`0.168.2`), Starlette (`1.10.0`), Uvicorn (`0.58.0`), Jinja2 (`3.1.6`), `python-multipart`, `itsdangerous` |
-| **Schemas & Validation** | Pydantic v2 (`2.14.4`) with `source_text` verbatim-quote context validation |
-| **LLM & HTTP Clients** | `openai` Python SDK (`2.54.0`), `httpx` (`0.29.0`), `python-dotenv` (`1.2.4`) |
-| **PDF & Telugu Shaping** | ReportLab (`4.5.1`), `uharfbuzz` (`0.57.0`), Pillow (`13.0.0`), bundled **Noto Sans Telugu** (SIL OFL 1.1) |
-| **Persistence** | Local append/atomic-replace JSONL files (`.cache/patient-accounts.jsonl`, `.cache/review-pending.jsonl`, `reviews.jsonl`) |
-| **Patient App** | React Native (`0.88.2`), Expo (`~58.1.3`), React (`19.3.0`), TypeScript (`~6.0.3`), Expo Router (`~58.1.0`), AsyncStorage (`2.2.0`), `expo-speech`, `expo-file-system`, `expo-notifications`, `expo-constants` |
-| **Testing & Linting** | `pytest` (`9.2.0`), `ruff` (`0.17.7`), Node built-in test runner (`node --test` on Node `v24.15.0` with native TS stripping), `tsc --noEmit`, `npx expo lint` (ESLint `9.x` + `eslint-config-expo`) |
+| **Backend Web & CLI** | Python >=3.11, FastAPI (`0.168.2`), Starlette (`1.10.0`), Uvicorn (`0.58.0`), Jinja2 (`3.1.6`), `python-multipart`, `itsdangerous` (`2.2.0`) |
+| **Validation & Extraction** | Pydantic v2 (`2.14.4`), `openai` Python SDK (`2.54.0`), `httpx` (`0.29.0`), `python-dotenv` (`1.2.4`) |
+| **PDF & Script Shaping** | ReportLab (`4.5.1`), `uharfbuzz` (`0.57.0`), Pillow (`13.0.0`), bundled **Noto Sans Telugu** (SIL OFL 1.1) |
+| **Local Persistence** | JSONL files guarded with `threading.RLock` and temp-file replacement (`.cache/patient-accounts.jsonl`, `.cache/review-pending.jsonl`, `reviews.jsonl`) |
+| **Patient App** | React (`19.3.0`), React Native (`0.88.2`), Expo (`~58.1.3`), Expo Router (`~58.1.0`), TypeScript (`~6.0.3`), `@react-native-async-storage/async-storage` (`2.2.0`), `expo-speech` (`~58.0.4`), `expo-file-system` (`~58.0.18`), `expo-notifications` (`58.1.12`), `expo-constants` |
+| **Testing & Linting** | `pytest` (`9.2.0`), `ruff` (`0.17.7`), Node test runner (`node --test`), `tsc --noEmit`, `npx expo lint` (ESLint `9.39.5` + `eslint-config-expo`) |
 
 ---
 
-## Repository Layout & Module Responsibilities
+## Repository & Submission ZIP Structure
 
-### Backend (`src/medplain/`)
+### Git Repository Layout (Running from Fresh Clone)
+```text
+Medplan/
+├── pyproject.toml                # Backend package metadata, [dev]/[web] extras, pytest & ruff config
+├── .env.example                  # Backend & LLM provider config template (no real secrets)
+├── .gitignore                    # Ignores secrets, .venv, .cache, node_modules, .expo, build outputs; keeps submission/
+├── run_web.cmd                   # Windows PowerShell helper to start FastAPI on 0.0.0.0:8000
+├── ARCHITECTURE.md               # Responsibility map, pipeline diagrams & trade-offs
+├── CONTRIBUTING.md               # Safety invariants, layer guidelines & verification checklist
+├── THIRD_PARTY_NOTICES.md        # Originality, AI coding-assistant disclosures & package licences
+├── submission/
+│   └── H2_predictions.jsonl      # Preserved 300-line HC-02 JSONL deliverable from team commit ae95dd0
+├── src/medplain/
+│   ├── web.py                    # FastAPI app, CSRF/session auth, HTML routes, /api/plan, /api/patients
+│   ├── planner.py                # Source segmentation, deterministic parsing, LLM extraction & glossary merge
+│   ├── schema.py                 # Pydantic CarePlan & Medication models (with source_quote & confirmed_times validation)
+│   ├── timing.py                 # Explicit clock parser, confirmed_times parser, date windows, carePlan serialization
+│   ├── check.py & safety.py      # Numeric/measure/date/safety-sentence faithfulness checks
+│   ├── provenance.py             # Source section/page/quote mapping & clinician correction application
+│   ├── readability.py            # Separate EN (Flesch-Kincaid Grade) & TE (akshara/sentence) readability scoring
+│   ├── translate_te.py           # Batched Telugu translation with digit/unit/Latin-drug verification guards
+│   ├── render_english.py, render_telugu.py, render_utils.py, telugu_terms.py
+│   ├── fridge_sheet.py           # Timetable builder & ReportLab + HarfBuzz single-page bilingual PDF generator
+│   ├── patient_store.py          # JSONL account repository, release-gate serialization, revoke/restore/soft-delete
+│   ├── review.py                 # Pending flags & clinician approval logs
+│   ├── model.py                  # Gemini / Groq / Ollama OpenAI-compatible router, retry & cache
+│   ├── submit.py                 # HC-02 prediction export builder & schema validator
+│   ├── organizer_data.py, paths.py, cli.py, __main__.py
+│   ├── templates/                # index.html, clinician_login.html
+│   └── static/                   # medplain.css, medplain.js, Noto Sans Telugu fonts + OFL.txt
+├── tests/                        # 341 backend pytest tests & synthetic fixtures
+└── patient-app/
+    ├── package.json, package-lock.json, app.json, .env.example, LICENSE
+    ├── assets/fridge-sheets/patient-b.pdf
+    ├── scripts/generate_demo_data.py
+    ├── src/
+    │   ├── accountNavigation.ts, carePlanBundle.ts, planSections.ts, demoAccounts.ts
+    │   ├── fridgeSheetPdf.ts, timetableClassification.ts, speechText.ts, patientCopy.ts, theme.ts
+    │   ├── notificationPlanner.ts, notificationService.ts
+    │   ├── hooks/ (planLanguage.ts, useCurrentPatientBundle.ts)
+    │   ├── state/SessionContext.tsx
+    │   ├── components/PatientScreen.tsx
+    │   └── app/ (+html.tsx, +not-found.tsx, _layout.tsx, index.tsx, login.tsx, (tabs)/*)
+    └── tests/                    # 39 pure TypeScript unit tests run via node --test
+```
 
-- **Interface:**
-  - `web.py`: FastAPI endpoints (`GET /api/patients`, `POST /api/plan`, clinician login/logout, `/run`, `/assign`, `/review`, `/correct`, `/patients/{id}/revoke`, `/patients/{id}/restore`), session/CSRF verification, Jinja2 rendering.
-  - `cli.py`, `__main__.py`: CLI commands (`run`, `review`, `submit`).
-  - `templates/` (`index.html`, `clinician_login.html`) & `static/` (`medplain.css`, `medplain.js`, Telugu fonts).
-- **Core Medical Logic:**
-  - `planner.py`: Sectioning, segment numbering, deterministic medication/instruction extraction, LLM structured extraction, and reference glossary enrichment.
-  - `timing.py`: Explicit 12h/24h clock parsing (`explicit_clock` vs `explicit_period`/`inferred`/`as_needed`/`unmapped`), discharge-date/duration windows, diet vs activity separation, and patient-safe `carePlan` serialization.
-  - `check.py` & `safety.py`: Numeric/safety faithfulness verification and summary error reporting.
-  - `render_english.py`, `render_telugu.py`, `render_utils.py`, `telugu_terms.py`: Deterministic patient-friendly rendering in English and Telugu.
-  - `translate_te.py`: Batch Telugu LLM translation with numeric/terminology validation guards.
-  - `readability.py`: English and Telugu linguistic readability analysis.
-  - `provenance.py`: Source-to-output provenance rows and clinician correction application.
-  - `fridge_sheet.py`: ReportLab + HarfBuzz bilingual timetable & fridge-sheet PDF generator.
-  - `submit.py`: Organiser prediction JSONL export and strict validation checks.
-- **Data + AI:**
-  - `schema.py`: Typed Pydantic v2 `CarePlan` and sub-models with source-quote grounding validators.
-  - `model.py`: Multi-provider OpenAI-compatible client (`GEMINI_API_KEY`, `GROQ_API_KEY`, or `LLM_BASE_URL` / Ollama fallback), key rotation, retry/backoff, and disk response cache.
-  - `patient_store.py`: Atomic JSONL repository for assigned/created patient accounts, revocation state, and release-gated API serialization.
-  - `review.py`: Pending flag and human review JSONL log persistence.
-  - `organizer_data.py` & `paths.py`: Safe path traversal-checked organiser data loader (`H2_DATA_DIR`).
-
-### Patient App (`patient-app/src/`)
-
-- **Interface (`app/` & `components/`):**
-  - `app/_layout.tsx`, `app/login.tsx`, `app/(tabs)/plan.tsx`, `timetable.tsx`, `fridge-sheet.tsx`, `voice.tsx`, `components/PatientScreen.tsx`.
-- **Core Logic & Pure Modules:**
-  - `carePlanBundle.ts`, `planSections.ts`, `fridgeSheetPdf.ts`: Backward-compatible structured `carePlan` bundle builder, held/revoked gating + refresh state reconciler, EN/TE structured section presentation with mismatch-safe alignment, and base64/bundled fridge-sheet PDF helpers.
-  - `timetableClassification.ts`: Safe partitioning into confirmed explicit-time entries, non-specified daily frequency entries (OD/BD/TDS never get fake clock slots), SOS/PRN as-needed entries, and unmapped timing.
-  - `notificationPlanner.ts`: Pure local notification eligibility planner (explicit clock times only, no SOS/PRN, respects start/end/duration, privacy-safe generic text, idempotent reconciliation).
-  - `hooks/planLanguage.ts`, `speechText.ts`, `patientCopy.ts`, `theme.ts`: Bilingual copy builders, speech cleaning, and patient-friendly flag localization.
-- **Data + Device Adapters:**
-  - `demoAccounts.ts`, `data/plans.ts`, `data/patient-a.json`, `data/patient-b.json`: Bundled demo accounts and `GET /api/patients` client.
-  - `state/SessionContext.tsx`: Patient session, AsyncStorage preference persistence, and notification sync orchestration.
-  - `notificationService.ts`: Thin Expo Notifications + AsyncStorage device adapter.
-
----
-
-## End-to-End Data Flow
-
-1. Clinician signs in at `/clinician/login` and submits a discharge summary via `/run`.
-2. `run_pipeline()` executes `extract_care_plan()` -> `translate_plan_items()` -> `_evaluate_plan_into_result()` (`render_english`, `render_telugu`, `check_faithfulness`, `assess_english_readability`, `assess_telugu_readability`, `build_timetable`, `build_plan_provenance`, and `review.authorize_export`).
-3. If flagged (`review_required=True`), patient PDF/artifacts are withheld until `/review` records a named clinician sign-off (`reviews.jsonl`). Optional edits via `/correct` re-run faithfulness, provenance, and readability checks while keeping the original extracted values.
-4. Clinician assigns the summary via `/assign` (`patient_store.py` -> `.cache/patient-accounts.jsonl`).
-5. The Expo patient app fetches `GET /api/patients` (`demoAccounts.ts`), merges bundled Patient A/B with server accounts, checks `generation.status === 'ready'`, renders English/Telugu care plans, classifies timetable items conservatively, opens server-generated base64 or bundled Patient B fridge-sheet PDFs (`fridge-sheet.tsx`), plays localized TTS audio (`voice.tsx`), and—only if the user opts in and explicit clock times exist—schedules privacy-safe local triggers (`notificationPlanner.ts` -> `notificationService.ts`).
-6. If a clinician revokes an account (`POST /patients/{id}/revoke`) or a re-evaluation fails, the next `GET /api/patients` returns `generation.status = "failed"`, immediately clearing verified patient views and canceling device reminders (`reconcilePatientNotifications`).
-
----
-
-## HTTP API Endpoints
-
-| Method & Path | Auth / Gate | Purpose |
-| --- | --- | --- |
-| `GET /` | Clinician session cookie | Clinician dashboard (`index.html`) |
-| `GET/POST /clinician/login` | Env credentials | Clinician dashboard authentication |
-| `POST /clinician/logout` | Session + CSRF | Clear clinician session (rejects invalid CSRF when signed in) |
-| `POST /run` | Clinician + CSRF | Run extraction, faithfulness, readability, and provenance |
-| `POST /correct` | Clinician + CSRF | Apply logged clinician edit, preserve original value, sync assigned account |
-| `POST /review` | Clinician + CSRF | Sign off flagged plan to authorize export |
-| `POST /assign` | Clinician + CSRF | Persist summary to `.cache/patient-accounts.jsonl` |
-| `POST /patients/{id}/revoke` | Clinician + CSRF | Hold/revoke an assigned patient account |
-| `POST /patients/{id}/restore` | Clinician + CSRF | Clear manual revocation (subject to safety gate; rejects deleted accounts with 409) |
-| `POST /patients/{id}/delete` | Clinician + CSRF | Soft-delete a server-created account from active use while preserving JSONL audit history |
-| `POST /api/plan` | Unauthenticated (local demo) | Direct JSON extraction endpoint returning `carePlan`, `english_plan`, `telugu_plan`, `timetable`, and `fridge_sheet`; withholds `carePlan` and all artifacts if `faithfulness_status == "flagged"` |
-| `GET /api/patients` | Unauthenticated (local demo) | Returns patient account list (`id`, `name`, `dataId`, `language`, `generation` with optional `carePlan`, `english`, `telugu`, `timetable`, `pdf`); never leaks held/revoked content |
+### Target Zenith 2K26 Archive Structure (`ZE26H18_HC-02.zip`)
+When packaging for Zenith 2K26 from a fresh GitHub clone, the ZIP archive places:
+- `README.md` and `.gitignore` at the **ZIP root**
+- `submission/H2_predictions.jsonl` at the **ZIP root** (explicitly required by HC-02; `300` UTF-8 JSONL lines matching the HC-02 `test` output schema)
+- `FULL_CODE/` containing the full repository source (`src/`, `tests/`, `patient-app/`, `pyproject.toml`, `.env.example`, `run_web.cmd`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`) so commands work directly after changing into `FULL_CODE/` (`Set-Location FULL_CODE`). All secrets, `.venv/`, `node_modules/`, `.expo/`, `.cache/`, runtime `.jsonl` logs, and `.git/` are excluded.
 
 ---
 
 ## Fresh-Clone Setup (Windows PowerShell)
 
 ### Prerequisites
-
 - **Python 3.11+** (`python --version`)
-- **Node.js 20+ / npm** (tested with Node `v24.15.0`)
-- An LLM credential in `.env` (`GEMINI_API_KEY` or `GROQ_API_KEY`) **or** local Ollama running on `http://localhost:11434/v1` (for direct `extract_care_plan` calls)
-- Optional: **Expo Go** or Android Emulator / Development Build for device testing (`expo-notifications` local scheduling behavior differs between Expo Go and development builds on modern SDKs; see [Limitations](#security-boundaries--known-limitations))
+- **Node.js 20+ and npm** (verified on Node `v24.15.0`)
+- Optional LLM credentials in `.env` (`GEMINI_API_KEY` and/or `GROQ_API_KEY`, or local Ollama on `http://localhost:11434/v1`) for live extraction/translation; deterministic unit tests, web tests, and bundled demo accounts work offline without an API key.
 
-### 1. Backend Setup
-
+### 1. Backend Installation
 ```powershell
 git clone <repository-url>
 Set-Location Medplan
@@ -183,129 +172,169 @@ python -m pip install -e ".[dev,web]"
 
 Copy-Item .env.example .env
 ```
+*(If running from an extracted `ZE26H18_HC-02.zip`, first `Set-Location FULL_CODE` before running the setup steps above.)*
 
-Edit `.env` to add your local `GEMINI_API_KEY` / `GROQ_API_KEY` and change `MEDPLAIN_SESSION_SECRET` / clinician password if needed.
-
-### 2. Patient App Setup
-
+### 2. Patient App Installation
 ```powershell
 Set-Location patient-app
 npm ci
 Copy-Item .env.example .env
 ```
 
-If testing from a physical phone over Wi-Fi, set `EXPO_PUBLIC_MEDPLAIN_API_URL=http://<YOUR_LAPTOP_LAN_IP>:8000` in `patient-app/.env` (or export `$env:EXPO_PUBLIC_MEDPLAIN_API_URL` before running Expo). Leave unset to use bundled offline demo accounts (`Patient A · తెలుగు`, `Patient B · English`).
+---
+
+## Backend & Patient-App Startup
+
+### Start the Clinician Dashboard & Patient API
+From repository root (or `FULL_CODE/`):
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn medplain.web:app --host 0.0.0.0 --port 8000
+# Or run helper: .\run_web.cmd
+```
+Open `http://127.0.0.1:8000` in your browser (redirects unauthenticated sessions to `/clinician/login`). Default demo login credentials in `.env.example`: `clinician` / `medplain-demo`.
+
+### Start the Expo Patient App
+```powershell
+Set-Location patient-app
+# To sync live accounts from a phone on the same Wi-Fi, set in patient-app/.env:
+# EXPO_PUBLIC_MEDPLAIN_API_URL=http://<YOUR_LAPTOP_LAN_IP>:8000
+# Or for same-laptop browser testing:
+# EXPO_PUBLIC_MEDPLAIN_API_URL=http://127.0.0.1:8000
+npx expo start
+# Or for web preview:
+npx expo start --web
+```
+Leave `EXPO_PUBLIC_MEDPLAIN_API_URL` unset in `patient-app/.env` to use offline bundled demo plans (`Patient A · తెలుగు`, `Patient B · English`).
+
+### CLI Commands (Optional)
+```powershell
+.\.venv\Scripts\python.exe -m medplain run tests\fixtures\discharge_001.txt --lang te --translate --fridge output\fridge.pdf
+.\.venv\Scripts\python.exe -m medplain review --id H2S-EXAMPLE --reviewer "Dr. Name" --note "Verified against summary."
+```
+*(Prediction generation/checking via `medplain submit --split dev/test` requires setting `H2_DATA_DIR` to the externally distributed organiser pack containing `data/test_ids.csv` and `data/drug_reference.csv`, which is not bundled in this repository.)*
 
 ---
 
-## Environment Configuration
+## Environment Configuration & Local Storage
 
-See [`.env.example`](.env.example) and [`patient-app/.env.example`](patient-app/.env.example) for full templates:
+### Environment Variables
+Inspect [`.env.example`](.env.example) and [`patient-app/.env.example`](patient-app/.env.example):
 
 | Variable | Component | Purpose |
 | --- | --- | --- |
 | `LLM_PROVIDER_ORDER` | Backend | Provider failover sequence (default `gemini,groq`) |
 | `GEMINI_API_KEY` / `GEMINI_API_KEYS` | Backend | Google Gemini OpenAI-compatible key(s) |
-| `GEMINI_BASE_URL`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL` | Backend | Gemini endpoint & extraction/translation models |
-| `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL`, `GROQ_TRANSLATE_MODEL` | Backend | Groq fallback endpoint & models |
-| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Backend CLI/Direct | Optional local OpenAI-compatible / Ollama override for `extract_care_plan` |
-| `MEDPLAIN_CLINICIAN_USER`, `MEDPLAIN_CLINICIAN_PASSWORD` | Web UI | Clinician dashboard login credentials (demo defaults exist in `.env.example`) |
-| `MEDPLAIN_SESSION_SECRET` | Web UI | Cookie signing secret (override for non-local use) |
-| `H2_DATA_DIR` | Submission CLI | Root path containing `data/dev_ids.csv`, `data/test_ids.csv`, `data/summaries/`, `data/drug_reference.csv` |
-| `EXPO_PUBLIC_MEDPLAIN_API_URL` | Patient App | Optional FastAPI base URL (`http://<LAN_IP>:8000`) |
+| `GEMINI_BASE_URL`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL` | Backend | Gemini endpoint (`generativelanguage.googleapis.com`) & models (`gemini-3.5-flash` / `gemini-3.5-flash-lite`) |
+| `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL`, `GROQ_TRANSLATE_MODEL` | Backend | Groq fallback endpoint (`api.groq.com`) & models (`openai/gpt-oss-120b` / `openai/gpt-oss-20b`) |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Backend CLI/Direct | Optional local OpenAI-compatible / Ollama endpoint (`http://localhost:11434/v1`) |
+| `MEDPLAIN_CLINICIAN_USER`, `MEDPLAIN_CLINICIAN_PASSWORD` | Web UI | Clinician dashboard credentials (override before shared demos) |
+| `MEDPLAIN_SESSION_SECRET` | Web UI | Session signing secret for `SessionMiddleware` |
+| `H2_DATA_DIR` | Submission CLI | External path to organiser pack (`data/`) if running `submit` |
+| `EXPO_PUBLIC_MEDPLAIN_API_URL` | Patient App | Optional FastAPI base URL for syncing assigned accounts |
+
+### Local Storage Locations (Git-Ignored)
+- `.cache/patient-accounts.jsonl` — Clinician-assigned accounts, `plan_json`, `original_plan_json`, `correction_history`, revocation flags, and soft-delete tombstones.
+- `.cache/review-pending.jsonl` & `reviews.jsonl` — Pending flags and named clinician review sign-offs.
+- `.cache/gemini/` & `.cache/translate/` — Disk response caches for LLM calls.
+- Device `AsyncStorage` — Per-patient selected language, reminder opt-in flag, and active trigger metadata (`@patient-app/notifications:opt-in:*`).
 
 ---
 
-## Data Storage Locations
+## End-to-End Demo Workflow
 
-All persistence in this prototype is local and Git-ignored:
-
-- `.cache/patient-accounts.jsonl`: Clinician-assigned patient accounts, structured plans, and revocation flags (`patient_store.py`).
-- `.cache/gemini/` and `.cache/translate/`: Disk cache for LLM extraction and translation responses (`model.py`, `translate_te.py`).
-- `.cache/review-pending.jsonl`: Pending flag records awaiting human sign-off (`review.py`).
-- `reviews.jsonl`: Named clinician approval log (`review.py`).
-- Device `AsyncStorage`: Patient language preference and per-account notification opt-in / active schedule metadata (`SessionContext.tsx`, `notificationService.ts`).
+1. **Clinician sign-in:** Open `http://127.0.0.1:8000` -> log in with clinician credentials at `/clinician/login`.
+2. **Generate & verify (`POST /run`):** Paste or upload a `.txt` discharge summary. Backend extracts structured fields (`CarePlan`), translates into Telugu, renders English/Telugu plans, runs `check_faithfulness`, computes EN/TE readability scores, builds source provenance rows, and holds unverified runs behind `/review`.
+3. **Clinician provenance inspection & edits (`POST /correct`):** Clinician reviews section/page/quote evidence, optionally fixes values, or enters explicit clock times on non-`SOS`/`PRN` medications (`confirmed_times`), logging the clinician/timestamp/note while keeping original extracted values and `explicit_times` intact.
+4. **Release sign-off (`POST /review`) & account assignment (`POST /assign`):** Clinician clears held plans with a named review note, assigns the plan to a demo patient name, and uses the navigation-only **Back to Dashboard** (`GET /`) or **View Assigned Patients** (`#assigned-accounts`) links. Clinicians can later Hold/Revoke, Restore, or Soft-Delete any assigned server account.
+5. **Patient experience (`patient-app/`):** Patient chooses an account from **`Demo Mode — Select a Synthetic Patient`** (`/login`), views English or Telugu Care Plan sections, inspects conservative Timetable groups, opens the single-page Fridge Sheet PDF, listens via Voice playback, or opts into local clock reminders where supported. Selecting **Log out** (`లాగ్ అవుట్`) clears scheduled triggers and returns to `/login`.
 
 ---
 
-## Running the Applications & CLI
+## HTTP API Documentation
 
-**Start the FastAPI clinician dashboard & patient API (from repo root):**
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn medplain.web:app --host 0.0.0.0 --port 8000
-# Or run: .\run_web.cmd
-```
-
-Open `http://localhost:8000` on the host machine (auto-redirects to `/clinician/login`).
-
-**Run the Expo Patient App (from `patient-app/`):**
-
-```powershell
-Set-Location patient-app
-npx expo start
-```
-
-**Run CLI commands (from repo root):**
-
-```powershell
-python -m medplain run tests\fixtures\discharge_001.txt --lang te --translate --fridge output\fridge.pdf
-python -m medplain review --id H2S-EXAMPLE --reviewer "Dr. Name" --note "Verified against summary."
-python -m medplain submit --split dev --out dev_predictions.jsonl --resume --strict
-python -m medplain submit --check --file submission\H2_predictions.jsonl
-```
+| Endpoint | Auth & CSRF | Request / Response Behavior |
+| --- | --- | --- |
+| `GET /` | Session cookie | Clinician dashboard HTML; redirects unauthenticated visitors to `/clinician/login` (`303`) |
+| `GET` / `POST /clinician/login` | Env credentials | Sign-in form and cookie establishment (`itsdangerous` via Starlette `SessionMiddleware`) |
+| `POST /clinician/logout` | Session + CSRF | Clears clinician session |
+| `POST /run` | Session + CSRF | Executes extraction, translation, faithfulness, readability, and provenance |
+| `POST /correct` | Session + CSRF | Applies correction (`text`, `bool_food`, or `confirmed_times`), logs history, revalidates faithfulness/approval, updates assigned record |
+| `POST /review` | Session + CSRF | Records clinician approval in `reviews.jsonl` and generates fridge sheet PDF |
+| `POST /assign` | Session + CSRF | Appends new `patient-created-<uuid>` record to `.cache/patient-accounts.jsonl` |
+| `POST /patients/{id}/revoke` | Session + CSRF | Marks server account `revoked=True`; immediately withholds content on `/api/patients` |
+| `POST /patients/{id}/restore` | Session + CSRF | Clears revocation (returns `409 Conflict` for soft-deleted accounts) |
+| `POST /patients/{id}/delete` | Session + CSRF | Soft-deletes non-bundled account (keeps JSONL history, excludes from UI & `/api/patients`) |
+| `GET /api/patients` | Unauthenticated *(local demo)* | Returns `{"patients": [...]}` with `generation.status === "ready"` (delivering `carePlan`, `english`, `telugu`, `timetable`, `pdf`) or `status === "failed"` with no clinical content when held/revoked |
+| `POST /api/plan` | Unauthenticated *(local demo)* | Runs pipeline and returns `carePlan` & artifacts only when `faithfulness_status === "verified"`; returns `flagged` without `carePlan` or prose otherwise |
 
 ---
 
-## Testing & Code Quality Commands
+## Medication Timing & Notification Safeguards
 
-From repository root (`.venv` activated or explicit python path):
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m ruff check .
-```
-
-From `patient-app/`:
-
-```powershell
-node --test
-npx tsc --noEmit
-npx expo lint
-```
+1. **No clock inference from frequencies:** `timing.py` classifies `OD`, `BD`, `TDS`, and `"daily"` without source clock times as `timing_source = "inferred"`. `timetableClassification.ts` displays these under **"Daily frequency (time of day not specified)"** without inventing clock times or fixed slots.
+2. **Source vs clinician-confirmed separation:** Source-written times (`"at 8:00 AM"`, `"20:00"`) remain strictly in `explicit_times` (`timing_source = "explicit_clock"`). Optional clinician-entered times (`"08:00, 20:00"` via provenance edits) are stored separately in `confirmed_times` alongside `confirmed_times_by` and `confirmed_times_at` (`timing_source = "clinician_confirmed"`), preserving original `source_quote`, `frequency`, and `explicit_times`.
+3. **Mandatory `SOS` / `PRN` exclusion:** Any `"SOS"`, `"PRN"`, or `"as needed"` medication stays in a distinct **As-needed medicines** section, rejects `confirmed_times` at Pydantic schema validation and `/correct` (`HTTP 400`), clears timing fields automatically if frequency is edited to `SOS`/`PRN`, and never schedules recurring reminders.
+4. **Opt-in, private, local-timezone reminders (`notificationPlanner.ts`):**
+   - Schedules only when plan is verified/released, device supports local notifications, OS permission is granted, patient explicitly opts in, and medicine has verified `explicit_clock` or `clinician_confirmed` `HH:MM` triggers within its active date window.
+   - Lock-screen copy stays generic (no drug or diagnosis names).
+   - Uses local device calendar time and embeds `getLocalTimezoneKey(now)` in the notification signature while re-reconciling on `AppState` `'active'` transitions — never converts schedule hours to UTC or hardcodes IST.
+   - Cancels device triggers on opt-out, permission denial, account removal, plan hold/revocation, deletion, or Logout.
 
 ---
 
-## Clinical Safety, Traceability, Readability & Notifications
+## English & Telugu Translation, Faithfulness & Provenance
 
-- **Clinician review gate:** Plans with unverified tokens, missing required safety sections, or translation failures remain `FLAGGED` / `status: "failed"` on `GET /api/patients` until reviewed via `/review` (or CLI `medplain review`). Assigned plans can be revoked anytime via `POST /patients/{id}/revoke`.
-- **Source traceability (`provenance.py`):** Displays extracted vs clinician-edited values, quote grounding, section headings, explicit page numbers (if present in source), segment IDs, and timestamped audit events. Missing quotes are marked `missing_evidence` rather than fabricated.
-- **Linguistic readability (`readability.py`):** English scoring penalizes long sentences, polysyllabic/jargon words, and unexpanded clinical abbreviations. Telugu scoring avoids applying English syllable heuristics and instead inspects Telugu sentence length, akshara-cluster word complexity, formal register terms, abbreviations, and untranslated English phrasing.
-- **Safe medication timetable & local reminders:**
-  - `OD` / `BD` / `TDS` without explicit times remain in a **"Daily frequency (time of day not specified)"** section—exact clock times are never fabricated.
-  - `SOS` / `PRN` / "as needed" medicines always stay in a separate **"As-needed medicines"** section and are never scheduled for recurring reminders.
-  - Local reminders (`notificationPlanner.ts` + `notificationService.ts`) are opt-in, privacy-conscious (generic lock-screen text hiding medicine/diagnosis names), timezone-local, idempotent across refreshes, and auto-canceled when signed out, switched, held, or revoked.
+- **Latin drug & Western digit guardrails (`translate_te.py`, `render_telugu.py`):** Prompt instructions and automated validators verify Telugu outputs preserve Latin-script medication names, Western digits, units, and canonical dates. Failed or unverified Telugu items fall back conservatively to verbatim quotes and flag for review rather than fabricating translations.
+- **Structured Telugu alignment (`planSections.ts`):** Pairs structured `carePlan` entries with rendered Telugu sections by count/heading and explicitly aborts translation pairing on mismatched counts or ambiguous fallback lines rather than shifting a wrong Telugu instruction onto the wrong medicine or section.
+- **Faithfulness (`check.py`):** Checks rendered numbers, dates, unit conversions (`1 g = 1000 mg`), frequency terms, food cues, safety sentences (`safety.py`), and unused instruction coverage.
+- **Provenance (`provenance.py`):** Links fields to source section headings, optional page markers (`Page N` / `\f`), segment IDs, verbatim quotes, original extracted values, and clinician audit timestamps (`"missing_evidence"` if untraceable — never fabricated).
 
 ---
 
-## Security Boundaries & Known Limitations
+## Readability Assessment & Fridge Sheet PDF
 
-- **Local prototype boundary:** `GET /api/patients` and `POST /api/plan` do not carry per-patient JWT/OAuth credentials (`CORS` allows `*`) because account selection simulates a patient already logged into a demo clinic device. **Do not host this unauthenticated backend on the public internet**; restrict usage to localhost or a trusted demo Wi-Fi with synthetic data.
-- **Clinician dashboard defaults:** `.env.example` provides demo credentials (`clinician` / `medplain-demo`) and instructs setting strong credentials + `MEDPLAIN_SESSION_SECRET` before shared demos.
-- **JSONL storage concurrency:** JSONL atomic replacement (`patient_store.py`) with `RLock` protects single-process FastAPI deployments, not multi-worker (`--workers N`) deployments.
-- **Physical-device notification testing required:** All 24 unit tests for `notificationPlanner.ts` mock `expo-notifications`; actual Android notification channel delivery, lock-screen visibility, and Expo Go vs Development Build behavior require physical-device verification on Android.
-
----
-
-## Team Contributions & Originality
-
-- **Recorded Git contributors (`git shortlog`):** `Adarsh-engu` (58 commits), `mokshagna-ariboina` (2 commits), `RajaM1234` (1 commit). *[Team to confirm exact module ownership split across team members prior to judge Q&A.]*
-- **Originality & AI usage declaration:** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the complete breakdown of original team code, runtime LLM APIs, third-party open-source packages/licenses, bundled starter template/fonts, and AI coding-assistant disclosures.
+- **Readability (`readability.py` & `submit.py`):**
+  - English output uses Flesch-Kincaid Grade Level alongside flags for long sentences, clinical jargon (`anticoagulant`, `hyperglycemia`, etc.), and unexpanded abbreviations (`OD`, `BD`, `PRN`, etc.).
+  - Telugu readability intentionally avoids applying English syllable heuristics to Telugu script; instead it measures sentence length, Telugu akshara-cluster word complexity (`_TELUGU_AKSHARA`), formal literary words (`ఔషధం`, `సేవించండి`, etc.), clinical abbreviations, and untranslated English instruction cues. Both include an explicit linguistic readability disclaimer stating they do not measure clinical accuracy.
+- **One-page Fridge Sheet (`fridge_sheet.py` & `fridge-sheet.tsx`):**
+  - Uses ReportLab + `uharfbuzz` + bundled **Noto Sans Telugu** to generate a single-page A4 bilingual printable PDF with medicines, doses, stop-medicines, warnings, and follow-ups (only released once verified or clinician-approved).
+  - Patient app renders server base64 PDFs via `expo-file-system` / Web Blob download and bundled [patient-b.pdf](patient-app/assets/fridge-sheets/patient-b.pdf) via Expo asset resolution (`fridgeSheetPdf.ts`).
 
 ---
 
-## Further Documentation
+## Verification Commands & Observed Results
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Layer separation, component diagrams, lifecycle flows, and JSONL trade-off analysis.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — Development standards, safe testing practices, and change checklist.
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Originality statement, AI usage disclosures, and verified package license inventory.
+The full verification suite was executed cleanly against the repository:
+
+| Check | Exact Command | Observed Result |
+| --- | --- | --- |
+| **Backend tests** | `.\.venv\Scripts\python.exe -m pytest -q` | **341 passed, 0 failed** (1 httpx/starlette deprecation warning) |
+| **Backend linter** | `.\.venv\Scripts\python.exe -m ruff check .` | **All checks passed!** |
+| **Python packages** | `.\.venv\Scripts\python.exe -m pip check` | **No broken requirements found.** |
+| **Patient app tests** | `Set-Location patient-app; node --test tests\*.test.mjs` | **39 passed, 0 failed** |
+| **TypeScript check** | `Set-Location patient-app; npx tsc --noEmit` | **Passed** (exit code `0`) |
+| **Expo ESLint** | `Set-Location patient-app; npx expo lint` | **Passed** (exit code `0`) |
+| **Git diff hygiene** | `git diff --check` | **Passed** (verified alongside Stage B3 completion) |
+
+**What is NOT externally scored here:** Because the organiser dataset (`data/`) and external `evaluate.py` script are not redistributed in this repository (`medplain submit --check` reports missing external `test_ids.csv` when `H2_DATA_DIR` is absent), **no external automated evaluator score is claimed** in this documentation.
+
+---
+
+## Known Limitations & Security Boundaries
+
+1. **Prototype patient API boundary:** `GET /api/patients` and `POST /api/plan` are unauthenticated endpoints (`CORS` allows `*`) designed for local demo devices and trusted LAN workshops using synthetic data — do **not** expose this backend directly on the public internet without adding patient authentication/TLS and restricting origins.
+2. **Clinician credentials in `.env.example`:** Demo username/password defaults (`clinician` / `medplain-demo`) must be replaced with strong secrets via `.env` for any shared environment.
+3. **JSONL single-process persistence:** `.cache/patient-accounts.jsonl` and `reviews.jsonl` assume single-worker `uvicorn`; multi-worker server scaling would require migrating persistence to PostgreSQL or another ACID database.
+4. **Notification runtime boundary:** `notificationPlanner.ts` scheduling and cancellation logic is verified through mocked unit tests; native Android OS notification channel alarms, lock-screen rendering, `expo-speech` audio hardware playback, and native PDF intent viewers depend on device OS permissions and Expo development builds / Android verification rather than headless Node tests.
+5. **Minor demo data/fallback notes:** Pre-existing `.cache/patient-accounts.jsonl` entry `Adarsh` contains legacy citation markers (`[S8, S9]`) in its persisted diagnosis text; Patient A's bundled held fallback displays English flag text inside Telugu mode; and bottom tab labels truncate slightly below `320px` width in narrow web emulation.
+
+---
+
+## Team Contributions, AI Tools & Licences
+
+- **Verified Git repository commit contributors (`git shortlog -sn HEAD`):**
+  - `Adarsh-engu` — 58 commits
+  - `mokshagna-ariboina` — 3 commits
+  - `RajaM1234` — 1 commit
+- **Pending team confirmation:** *[Team to confirm full member names, team ID mapping (`ZE26H18`), and exact per-member module ownership breakdown before final submission.]*
+- **AI tools & open-source licences:** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full disclosures of external LLM APIs (Gemini, Groq, optional Ollama), AI coding assistants used during development/documentation (ChatGPT and Google Antigravity), bundled SIL OFL 1.1 Telugu fonts (`src/medplain/static/fonts/OFL.txt`), Expo starter scaffolding (`patient-app/LICENSE`), and installed dependency licences.

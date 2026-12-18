@@ -8,8 +8,8 @@ This document provides the originality statement, runtime AI/API disclosures, AI
 
 The application logic, clinical safety architecture, clinician dashboard, and MedPlan-specific patient experience under `src/medplain/`, `tests/`, and `patient-app/src/` (outside starter-template scaffolding noted below) were developed specifically for Zenith 2K26 HC-02 by the MedPlan team.
 
-- **Git history contributors recorded in repository:** `Adarsh-engu` (58 commits), `mokshagna-ariboina` (2 commits), `RajaM1234` (1 commit).
-- **Pending team verification:** *[Team to confirm exact individual ownership breakdown and ensure all teammates' names match official competition registration before final judging.]*
+- **Git history contributors recorded in repository (`git shortlog -sn HEAD`):** `Adarsh-engu` (`58` commits), `mokshagna-ariboina` (`3` commits), `RajaM1234` (`1` commit).
+- **Pending team verification:** *[Team to confirm full member names, team ID mapping for `ZE26H18`, and exact individual module ownership before final judging.]*
 - **Non-copied guarantee:** No application code was copied from previous hackathons or competing teams.
 
 ---
@@ -21,8 +21,8 @@ The application logic, clinical safety architecture, clinician dashboard, and Me
    - Covered by the Expo MIT License included at [`patient-app/LICENSE`](patient-app/LICENSE) (`Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)`).
    - Unused template assets remaining for reference: `patient-app/assets/fonts/SpaceMono-Regular.ttf` (unused; `expo-web-browser` unused package was removed during cleanup).
 2. **Bundled Font Software (`src/medplain/static/fonts/`):**
-   - **Noto Sans Telugu** (`NotoSansTelugu-Regular.ttf`, `NotoSansTelugu-Bold.ttf`) — `Copyright 2022 The Noto Project Authors` (`https://github.com/notofonts/telugu`).
-   - Licensed under **SIL Open Font License, Version 1.1**; license text included verbatim at [`src/medplain/static/fonts/OFL.txt`](src/medplain/static/fonts/OFL.txt).
+   - **Noto Sans Telugu** (`noto-sans-telugu.ttf`, `noto-sans-telugu-bold.ttf`, `noto-sans-telugu.woff2`) — SIL Open Font License, Version 1.1; license text included at [`src/medplain/static/fonts/OFL.txt`](src/medplain/static/fonts/OFL.txt).
+   - **Web UI Fonts:** `ibm-plex-mono.woff2`, `ibm-plex-sans.woff2`, and `source-serif-4.woff2` (dashboard web typography assets).
 3. **Competition Pack Schema/Data Integration (`organizer_data.py`):**
    - Reads the organiser-provided dataset directory (`H2_DATA_DIR`, not redistributed in this repository) strictly via environment configuration for offline evaluation and glossary enrichment (`drug_reference.csv`).
 
@@ -44,8 +44,8 @@ No proprietary or bundled model weights are distributed in this repository.
 
 During development, quality refactoring, and documentation preparation of this repository, team members utilized AI coding assistants (**ChatGPT** and **Google Antigravity**):
 
-- **How AI assistants were used:** Architecture review, TypeScript/Python refactoring suggestions, test-case drafting (`pytest` and `node --test`), clinician readability/provenance scaffolding, Expo notification planner design, and documentation drafting (`README.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`).
-- **Verification process:** Every AI-assisted edit, extracted clinical rule, safety check, and license metadata claim was reviewed by the team and verified against automated regression tests (`pytest`, `ruff`, `node --test`, `tsc --noEmit`, `expo lint`) and local package metadata.
+- **How AI assistants were used:** Architecture review, Python/TypeScript cleanup suggestions, test-case drafting (`pytest` and `node --test`), clinician readability/provenance and confirmed-timing workflows, post-assignment dashboard navigation, Expo Router SSR web hydration fix (`+html.tsx`), notification scheduler/timezone logic, and documentation drafting (`README.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`).
+- **Verification process:** Every AI-assisted edit, extracted clinical rule, safety check, and license metadata claim was reviewed by the team and verified against automated regression tests (`pytest`, `ruff`, `pip check`, `node --test`, `tsc --noEmit`, `expo lint`) and local package metadata.
 
 ---
 
