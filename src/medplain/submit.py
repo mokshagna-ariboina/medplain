@@ -322,12 +322,18 @@ def _medicine_dose_conflicts(plan: CarePlan, text: str) -> list[str]:
         # Do not treat the next section as part of the last medicine's regimen.
         next_name = next((x for x, _, _ in mentions if x >= end), len(text))
         excerpt = text[end:min(next_name, end + 240)]
-        excerpt = re.split(r"[\n!?]|(?<!\d)\.(?=\s|$)|\.(?=\s+[A-Z])", excerpt, 1)[0]
+        excerpt = re.split(
+            r"[\n!?]|(?<!\d)\.(?=\s|$)|\.(?=\s+[A-Z])",
+            excerpt,
+            maxsplit=1,
+        )[0]
         excerpt = re.split(
             r"\b(?:do not exceed|not more than|maximum|max|up to|no more than|limit|"
             r"avoid lifting|lifting|weight limit|report|seek help|watch for|"
             r"blood (?:sugar|glucose))\b",
-            excerpt, 1, flags=re.IGNORECASE,
+            excerpt,
+            maxsplit=1,
+            flags=re.IGNORECASE,
         )[0]
         expected_doses = {
             _dose_signature(match)

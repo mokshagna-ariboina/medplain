@@ -31,6 +31,7 @@ export function PatientScreen({ title, subtitle, eyebrow, children }: PatientScr
     currentPatientId,
     accounts,
     accountsLoading,
+    accountsSyncStatus,
     patientLanguages,
     setPatientLanguage,
     accountsError,
@@ -66,7 +67,8 @@ export function PatientScreen({ title, subtitle, eyebrow, children }: PatientScr
           <RefreshControl refreshing={isRefreshing} onRefresh={() => void refreshPlan()} />
         }
       >
-        <View style={styles.heading}>
+        <View style={styles.inner}>
+          <View style={styles.heading}>
           <Text style={styles.eyebrow}>
             {eyebrow ?? account?.name ?? currentUser?.name ?? 'Patient demo'}
           </Text>
@@ -122,7 +124,15 @@ export function PatientScreen({ title, subtitle, eyebrow, children }: PatientScr
         </View>
         {storageError ? <Text style={styles.storageError}>{storageError}</Text> : null}
         {accountsError ? <Text style={styles.storageError}>{accountsError}</Text> : null}
+        {!accountsError && accountsSyncStatus === 'not_configured' ? (
+          <Text style={textStyles.muted}>
+            {selectedLanguage === 'te'
+              ? 'ఆఫ్‌లైన్ డెమో మోడ్: సర్వర్ URL సెట్ చేయలేదు (బండిల్ చేసిన ప్రణాళిక చూపిస్తోంది).'
+              : 'Offline bundled demo mode — EXPO_PUBLIC_MEDPLAIN_API_URL is not configured.'}
+          </Text>
+        ) : null}
         {children}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -242,6 +252,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.x5,
     paddingTop: space.x4,
     paddingBottom: space.x7,
+  },
+  inner: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
     gap: space.x4,
   },
   heading: {
@@ -274,7 +289,7 @@ const styles = StyleSheet.create({
     gap: space.x3,
     borderWidth: 1,
     borderColor: colors.rule,
-    borderRadius: 2,
+    borderRadius: 6,
     backgroundColor: colors.surface,
   },
   sectionTitle: {
@@ -303,18 +318,20 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     borderWidth: 1,
     borderColor: colors.ruleStrong,
-    borderRadius: 2,
+    borderRadius: 6,
     overflow: 'hidden',
   },
   refreshButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
     gap: space.x2,
     paddingHorizontal: space.x3,
     paddingVertical: space.x2,
     borderWidth: 1,
     borderColor: colors.ruleStrong,
-    borderRadius: 2,
+    borderRadius: 6,
     backgroundColor: colors.surface,
   },
   refreshButtonPressed: {
@@ -331,7 +348,9 @@ const styles = StyleSheet.create({
   },
   languageOption: {
     minWidth: 84,
+    minHeight: 44,
     alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: space.x3,
     paddingVertical: space.x2,
     backgroundColor: colors.paper,
@@ -366,7 +385,7 @@ const styles = StyleSheet.create({
     borderColor: colors.holdLine,
     borderLeftWidth: 4,
     borderLeftColor: colors.hold,
-    borderRadius: 2,
+    borderRadius: 6,
     backgroundColor: colors.holdSoft,
   },
   holdHead: {

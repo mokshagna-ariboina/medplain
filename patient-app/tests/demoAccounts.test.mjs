@@ -5,6 +5,8 @@ import {
   BUNDLED_PATIENT_ACCOUNTS,
   fetchPatientAccounts,
   mergePatientAccounts,
+  readApiConfig,
+  syncPatientAccounts,
 } from '../src/demoAccounts.ts';
 
 const host = 'http://127.0.0.1:8000';
@@ -116,4 +118,81 @@ test('login accounts always include bundled patients and prefer server ID collis
   assert.equal(accounts[1].name, 'Patient B');
   assert.equal(accounts[1].language, 'en');
   assert.equal(accounts[2].name, 'Assigned Patient');
+});
+
+test('syncPatientAccounts distinguishes not_configured, empty, synced, and invalid URL states', async (t) => {
+  const prevUrl = process.env.EXPO_PUBLIC_MEDPLAIN_API_URL;
+  t.after(() => {
+    if (prevUrl === undefined) {
+      delete process.env.EXPO_PUBLIC_MEDPLAIN_API_URL;
+    } else {
+      process.env.EXPO_PUBLIC_MEDPLAIN_API_URL = prevUrl;
+    }
+  });
+
+  // Unset or commented-out .env enters bundled-only offline mode without error.
+  delete process.env.EXPO_PUBLIC_MEDPLAIN_API_URL;
+  assert.deepEqual(readApiConfig(), { status: 'not_configured' });
+  const offline = await syncPatientAccounts();
+  assert.equal(offline.status, 'not_configured');
+  assert.equal(offline.serverCreatedCount, 0);
+  assert.deepEqual(
+    offline.accounts.map((a) => a.id),
+    ['patient-a', 'patient-b'],
+  );
+
+  // Malformed URL rejects instead of silently reporting empty.
+  process.env.EXPO_PUBLIC_MEDPLAIN_API_URL = '"http://127.0.0.1:8000"';
+  assert.equal(readApiConfig().status, 'invalid');
+  await assert.rejects(syncPatientAccounts(), /http:\/\/ or https:\/\//i);
+
+  // Reachable server with zero created accounts reports empty alongside bundled demos.
+  process.env.EXPO_PUBLIC_MEDPLAIN_API_URL = host;
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ patients: BUNDLED_PATIENT_ACCOUNTS }),
+  );
+  const emptyResult = await syncPatientAccounts();
+  assert.equal(emptyResult.status, 'empty');
+  assert.equal(emptyResult.serverCreatedCount, 0);
+  assert.deepEqual(
+    emptyResult.accounts.map((a) => a.id),
+    ['patient-a', 'patient-b'],
+  );
+
+  // Reachable server with created + held accounts reports synced with exact created count.
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      patients: [
+        ...BUNDLED_PATIENT_ACCOUNTS,
+        {
+          id: 'patient-created-ready-1',
+          dataId: 'patient-created-ready-1',
+          name: 'Ready Server Patient',
+          role: 'patient',
+          language: 'en',
+          diagnosis: 'Type 2 diabetes',
+          generation: verifiedGeneration,
+        },
+        {
+          id: 'patient-created-held-2',
+          dataId: 'patient-created-held-2',
+          name: 'Held Server Patient',
+          role: 'patient',
+          language: 'en',
+          generation: {
+            status: 'failed',
+            message: 'Held for clinician review.',
+            flags: ['Pending clinician verification.'],
+          },
+        },
+      ],
+    }),
+  );
+  const syncedResult = await syncPatientAccounts();
+  assert.equal(syncedResult.status, 'synced');
+  assert.equal(syncedResult.serverCreatedCount, 2);
+  assert.deepEqual(
+    syncedResult.accounts.map((a) => a.id),
+    ['patient-a', 'patient-b', 'patient-created-ready-1', 'patient-created-held-2'],
+  );
 });

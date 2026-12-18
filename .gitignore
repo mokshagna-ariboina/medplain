@@ -14,5 +14,9 @@ med.rar
 samples/
 dev_predictions.jsonl
 dev_predictions_stops.jsonl
+H2_predictions.jsonl
 webui.patch.txt
 truth_subset.jsonl
+patient-app/.env
+patient-app/.env*.local
+patient-app/dist/

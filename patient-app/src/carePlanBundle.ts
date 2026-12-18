@@ -1,7 +1,9 @@
 import type {
+  AccountSyncStatus,
   DemoAccount,
   PatientDataId,
   PatientLanguage,
+  PatientSyncResult,
   PlanGeneration,
 } from './demoAccounts';
 import type {
@@ -82,8 +84,14 @@ function normalizeMedications(items: unknown): Medication[] {
       explicit_times: Array.isArray(item.explicit_times)
         ? item.explicit_times.filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim()))
         : undefined,
+      confirmed_times: Array.isArray(item.confirmed_times)
+        ? item.confirmed_times.filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim()))
+        : undefined,
+      confirmed_times_by: cleanOptionalString(item.confirmed_times_by),
+      confirmed_times_at: cleanOptionalString(item.confirmed_times_at),
       timing_source:
         item.timing_source === 'explicit_clock' ||
+        item.timing_source === 'clinician_confirmed' ||
         item.timing_source === 'explicit_period' ||
         item.timing_source === 'inferred' ||
         item.timing_source === 'as_needed' ||
@@ -154,6 +162,25 @@ function hasAnyStructuredField(carePlan: BackendCarePlan): boolean {
       carePlan.condition_on_discharge?.length ||
       typeof carePlan.continuePreviousMedications === 'boolean' ||
       typeof carePlan.continue_previous_medications === 'boolean',
+  );
+}
+
+function hasBundledStructuredFields(bundle: PatientBundle): boolean {
+  return Boolean(
+    bundle.medications.length ||
+      bundle.warnings.length ||
+      bundle.followUps.length ||
+      bundle.lifestyleAdvice.length ||
+      bundle.activity?.length ||
+      bundle.instructions.length ||
+      bundle.diet.length ||
+      bundle.stopMedicines.length ||
+      bundle.woundCare.length ||
+      bundle.otherAdvice?.length ||
+      bundle.allergies?.length ||
+      bundle.restrictions?.length ||
+      bundle.conditionOnDischarge?.length ||
+      bundle.continuePreviousMedications,
   );
 }
 
@@ -309,7 +336,10 @@ export function resolvePatientBundleForAccount(
   if (base) {
     return {
       ...base,
-      hasStructuredCarePlan: true,
+      hasStructuredCarePlan:
+        typeof base.hasStructuredCarePlan === 'boolean'
+          ? base.hasStructuredCarePlan
+          : hasBundledStructuredFields(base),
     };
   }
   return heldPatientBundle(id, account.language, []);
@@ -318,30 +348,43 @@ export function resolvePatientBundleForAccount(
 export interface RefreshAccountsOutcome {
   accounts: DemoAccount[];
   refreshedCurrentUser: DemoAccount | null | undefined;
+  syncStatus: AccountSyncStatus;
+  serverCreatedCount: number;
   error: string | null;
 }
 
 export async function refreshAccountsState(
   previousAccounts: readonly DemoAccount[],
   currentPatientId: PatientDataId | null,
-  fetcher: () => Promise<DemoAccount[]>,
+  fetcher: () => Promise<DemoAccount[] | PatientSyncResult>,
   mergeAccounts: (serverAccounts: readonly DemoAccount[]) => DemoAccount[],
 ): Promise<RefreshAccountsOutcome> {
   try {
-    const loadedAccounts = await fetcher();
-    const merged = mergeAccounts(loadedAccounts);
+    const loaded = await fetcher();
+    const isSyncResult = !Array.isArray(loaded);
+    const merged = isSyncResult ? mergeAccounts(loaded.accounts) : mergeAccounts(loaded);
+    const serverCreatedCount = merged.filter((account) => account.isCreated).length;
+    const syncStatus: AccountSyncStatus = isSyncResult
+      ? loaded.status
+      : serverCreatedCount > 0
+        ? 'synced'
+        : 'empty';
     const refreshedCurrentUser = currentPatientId
       ? merged.find((account) => account.dataId === currentPatientId) ?? null
       : undefined;
     return {
       accounts: merged,
       refreshedCurrentUser,
+      syncStatus,
+      serverCreatedCount: isSyncResult ? loaded.serverCreatedCount : serverCreatedCount,
       error: null,
     };
   } catch (error) {
     return {
       accounts: [...previousAccounts],
       refreshedCurrentUser: undefined,
+      syncStatus: 'error',
+      serverCreatedCount: previousAccounts.filter((account) => account.isCreated).length,
       error: error instanceof Error ? error.message : String(error),
     };
   }

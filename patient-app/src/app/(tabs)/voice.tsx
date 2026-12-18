@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import * as Speech from 'expo-speech';
 
@@ -15,23 +15,39 @@ import {
   useCurrentPatientLanguage,
 } from '@/hooks/useCurrentPatientBundle';
 import { planTextInLanguage } from '@/hooks/planLanguage';
-import { cleanSpeechParagraphs } from '@/speechText';
+import {
+  cleanSpeechParagraphs,
+  createSpeechPlaybackController,
+  voiceMissingTextMessage,
+} from '@/speechText';
 import { fonts } from '@/theme';
 
 export default function VoiceScreen() {
   const bundle = useCurrentPatientBundle();
   const selectedLanguage = useCurrentPatientLanguage();
   const [speaking, setSpeaking] = useState(false);
+  const controllerRef = useRef(
+    createSpeechPlaybackController({
+      speak: (text, callbacks) => Speech.speak(text, callbacks),
+      stop: () => Speech.stop(),
+    }),
+  );
 
-  useEffect(() => () => {
-    void Speech.stop();
-  }, []);
+  useEffect(() => {
+    const controller = controllerRef.current;
+    return () => {
+      void controller.stop(() => {}).catch(() => undefined);
+      setSpeaking(false);
+    };
+  }, [bundle?.id, selectedLanguage]);
 
   if (!bundle) {
     return (
-      <PatientScreen title="Voice">
+      <PatientScreen title={selectedLanguage === 'te' ? 'వాయిస్' : 'Voice'}>
         <Card>
-          <Text style={textStyles.body}>No plan to display.</Text>
+          <Text style={textStyles.body}>
+            {selectedLanguage === 'te' ? 'చూపించడానికి ప్రణాళిక లేదు.' : 'No plan to display.'}
+          </Text>
         </Card>
       </PatientScreen>
     );
@@ -40,25 +56,15 @@ export default function VoiceScreen() {
   const paragraphs = cleanSpeechParagraphs(localizedPlan ?? '');
 
   const speak = () => {
-    if (!paragraphs.length) return;
-    setSpeaking(true);
-    const speakParagraph = (index: number) => {
-      if (index >= paragraphs.length) {
-        setSpeaking(false);
-        return;
-      }
-      Speech.speak(paragraphs[index], {
-        language: selectedLanguage === 'te' ? 'te-IN' : 'en-US',
-        onDone: () => speakParagraph(index + 1),
-        onStopped: () => setSpeaking(false),
-        onError: () => setSpeaking(false),
-      });
-    };
-    speakParagraph(0);
+    controllerRef.current.start(
+      paragraphs,
+      selectedLanguage === 'te' ? 'te-IN' : 'en-US',
+      setSpeaking,
+    );
   };
 
   const stop = () => {
-    void Speech.stop().then(() => setSpeaking(false));
+    void controllerRef.current.stop(setSpeaking).catch(() => setSpeaking(false));
   };
 
   if (!bundle.review.verified) {
@@ -77,10 +83,12 @@ export default function VoiceScreen() {
       <Card>
         <SectionTitle>{selectedLanguage === 'te' ? 'మీ ప్రణాళిక' : 'Your plan'}</SectionTitle>
         {paragraphs.length ? (
-          <Text style={textStyles.body}>{localizedPlan}</Text>
+          <Text style={selectedLanguage === 'te' ? [textStyles.body, styles.bodyTe] : textStyles.body}>
+            {localizedPlan}
+          </Text>
         ) : (
-          <Text style={textStyles.body}>
-            ఈ బండిల్‌లో తెలుగు ప్రణాళిక లేదు. Englishలో చూపించడానికి English ఎంచుకోండి.
+          <Text style={selectedLanguage === 'te' ? [textStyles.body, styles.bodyTe] : textStyles.body}>
+            {voiceMissingTextMessage(selectedLanguage)}
           </Text>
         )}
       </Card>
@@ -88,7 +96,7 @@ export default function VoiceScreen() {
         <Pressable
           accessibilityRole="button"
           onPress={speaking ? stop : speak}
-          style={styles.button}
+          style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
         >
           <Text style={styles.buttonText}>
             {speaking
@@ -107,11 +115,20 @@ export default function VoiceScreen() {
 }
 
 const styles = StyleSheet.create({
+  bodyTe: {
+    lineHeight: 28,
+  },
   button: {
+    minHeight: 48,
     alignItems: 'center',
-    paddingVertical: 15,
-    borderRadius: 2,
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 6,
     backgroundColor: colors.accent,
+  },
+  buttonPressed: {
+    opacity: 0.85,
   },
   buttonText: {
     color: colors.onAccent,

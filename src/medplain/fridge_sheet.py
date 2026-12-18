@@ -30,6 +30,7 @@ from medplain.schema import CarePlan, FollowUp, Medication
 from medplain.timing import (
     classify_timing_provenance,
     extract_medication_date_window,
+    medication_confirmed_times,
     medication_explicit_times,
 )
 
@@ -229,7 +230,13 @@ def build_timetable(
             else ""
         )
         explicit_times = medication_explicit_times(medication)
-        timing_source = classify_timing_provenance(medication.frequency, explicit_times, slots)
+        confirmed_times = medication_confirmed_times(medication)
+        timing_source = classify_timing_provenance(
+            medication.frequency,
+            explicit_times,
+            slots,
+            confirmed_times=confirmed_times,
+        )
         start_date, end_date = extract_medication_date_window(
             medication.source_quote,
             source_text,
@@ -245,6 +252,9 @@ def build_timetable(
                 "duration": duration,
                 "slots": slots,
                 "explicitTimes": explicit_times,
+                "confirmedTimes": confirmed_times,
+                "confirmedTimesBy": medication.confirmed_times_by if confirmed_times else None,
+                "confirmedTimesAt": medication.confirmed_times_at if confirmed_times else None,
                 "timingSource": timing_source,
                 "startDate": start_date,
                 "endDate": end_date,

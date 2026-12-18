@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 
+import { DEMO_SELECTOR_COPY } from '@/accountNavigation';
 import { colors } from '@/components/PatientScreen';
 import { fonts, label, sizes, space } from '@/theme';
 import { useSession } from '@/state/SessionContext';
@@ -21,6 +22,8 @@ export default function LoginScreen() {
     accounts,
     accountsLoading,
     accountsLoaded,
+    accountsSyncStatus,
+    serverCreatedCount,
     accountsError,
     refreshAccounts,
     signIn,
@@ -43,63 +46,89 @@ export default function LoginScreen() {
           <RefreshControl refreshing={accountsLoading} onRefresh={() => void refreshAccounts()} />
         }
       >
-        <View style={styles.masthead}>
-          <View style={styles.mark} />
-          <Text style={styles.wordmark}>medplain</Text>
-          <Text style={styles.mastheadTag}>Hospital care</Text>
-        </View>
+        <View style={styles.container}>
+          <View style={styles.masthead}>
+            <View style={styles.mark} />
+            <Text style={styles.wordmark}>{DEMO_SELECTOR_COPY.wordmark}</Text>
+            <Text style={styles.mastheadTag}>{DEMO_SELECTOR_COPY.mastheadTag}</Text>
+          </View>
 
-        <View style={styles.intro}>
-          <Text style={styles.title}>Your care plan, in one place.</Text>
-          <Text style={styles.subtitle}>
-            Your discharge plan, the medicine times, and a sheet for the fridge. Choose an account
-            to continue.
-          </Text>
-        </View>
+          <View style={styles.demoBanner}>
+            <Text style={styles.demoBannerText}>{DEMO_SELECTOR_COPY.banner}</Text>
+          </View>
 
-        <View style={styles.register}>
-          {accounts.map((account, index) => (
-            <Pressable
-              key={account.id}
-              accessibilityRole="button"
-              disabled={!localDataLoaded || !accountsLoaded || accountsLoading}
-              onPress={() => {
-                signIn(account);
-                router.replace('/(tabs)/plan');
-              }}
-              style={({ pressed }) => [
-                styles.account,
-                index > 0 && styles.accountDivided,
-                (!localDataLoaded || !accountsLoaded || accountsLoading) && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={styles.accountCopy}>
-                <Text style={styles.accountName}>{account.name}</Text>
-                <Text style={styles.accountRole}>
-                  {(patientLanguages[account.dataId] ?? account.language) === 'te'
-                    ? 'తెలుగు'
-                    : 'English'}
-                  {account.age ? ` · age ${account.age}` : ''}
+          <View style={styles.intro}>
+            <Text style={styles.title}>{DEMO_SELECTOR_COPY.title}</Text>
+            <Text style={styles.subtitle}>{DEMO_SELECTOR_COPY.subtitle}</Text>
+          </View>
+
+          <View style={styles.registerSection}>
+            <Text style={styles.sectionLabel}>{DEMO_SELECTOR_COPY.accountSectionLabel}</Text>
+            <View style={styles.register}>
+              {accounts.map((account, index) => (
+                <Pressable
+                  key={account.id}
+                  accessibilityRole="button"
+                  disabled={!localDataLoaded || !accountsLoaded || accountsLoading}
+                  onPress={() => {
+                    signIn(account);
+                    router.replace('/(tabs)/plan');
+                  }}
+                  style={({ pressed }) => [
+                    styles.account,
+                    index > 0 && styles.accountDivided,
+                    (!localDataLoaded || !accountsLoaded || accountsLoading) && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View style={styles.accountCopy}>
+                    <Text style={styles.accountName}>{account.name}</Text>
+                    <Text style={styles.accountRole}>
+                      {(patientLanguages[account.dataId] ?? account.language) === 'te'
+                        ? 'తెలుగు'
+                        : 'English'}
+                      {account.age ? ` · age ${account.age}` : ''}
+                    </Text>
+                  </View>
+                  <Text style={styles.role}>PATIENT</Text>
+                </Pressable>
+              ))}
+              {accountsLoaded && accounts.length === 0 ? (
+                <Text style={styles.emptyAccounts}>
+                  No patient accounts yet. Assign a generated plan from the web dashboard.
                 </Text>
-              </View>
-              <Text style={styles.role}>PATIENT</Text>
-            </Pressable>
-          ))}
-          {accountsLoaded && accounts.length === 0 ? (
-            <Text style={styles.emptyAccounts}>
-              No patient accounts yet. Assign a generated plan from the web dashboard.
-            </Text>
-          ) : null}
-        </View>
+              ) : null}
+            </View>
+          </View>
 
-        <Text style={styles.note}>
-          {!accountsLoaded || accountsLoading
-            ? 'Loading patient accounts from the MedPlan server…'
-            : 'Patient accounts are provided by the MedPlan server.'}
-        </Text>
-        {accountsError ? <Text style={styles.error}>{accountsError}</Text> : null}
-        {storageError ? <Text style={styles.error}>{storageError}</Text> : null}
+          <Text style={styles.note}>
+            {!accountsLoaded || accountsLoading
+              ? 'Loading patient accounts from the MedPlan server…'
+              : accountsSyncStatus === 'error'
+                ? 'Server sync failed. Showing available local demo accounts; pull or press Retry to sync.'
+                : accountsSyncStatus === 'not_configured'
+                  ? 'Bundled offline demo mode (EXPO_PUBLIC_MEDPLAIN_API_URL is not set). Showing bundled Patient A and Patient B.'
+                  : accountsSyncStatus === 'empty'
+                    ? 'Connected to the MedPlan server — no assigned server accounts yet. Showing bundled Patient A and Patient B.'
+                    : `Synced with the MedPlan server (${serverCreatedCount} assigned ${serverCreatedCount === 1 ? 'account' : 'accounts'} plus bundled demo plans).`}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={accountsLoading}
+            onPress={() => void refreshAccounts()}
+            style={({ pressed }) => [
+              styles.retryButton,
+              accountsLoading && styles.disabled,
+              pressed && !accountsLoading && styles.pressed,
+            ]}
+          >
+            <Text style={styles.retryText}>
+              {accountsLoading ? 'Checking server…' : 'Refresh accounts'}
+            </Text>
+          </Pressable>
+          {accountsError ? <Text style={styles.error}>{accountsError}</Text> : null}
+          {storageError ? <Text style={styles.error}>{storageError}</Text> : null}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -114,8 +143,13 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: space.x5,
-    paddingVertical: space.x7,
-    gap: space.x6,
+    paddingVertical: space.x6,
+  },
+  container: {
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    gap: space.x5,
   },
   masthead: {
     flexDirection: 'row',
@@ -128,6 +162,7 @@ const styles = StyleSheet.create({
   mark: {
     width: 9,
     height: 9,
+    borderRadius: 2,
     backgroundColor: colors.accent,
   },
   wordmark: {
@@ -141,8 +176,27 @@ const styles = StyleSheet.create({
     ...label,
     marginLeft: 'auto',
   },
+  demoBanner: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: space.x3,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.rule,
+    backgroundColor: colors.accentSoft,
+  },
+  demoBannerText: {
+    ...label,
+    color: colors.accent,
+  },
   intro: {
-    gap: space.x3,
+    gap: space.x2,
+  },
+  registerSection: {
+    gap: space.x2,
+  },
+  sectionLabel: {
+    ...label,
   },
   title: {
     color: colors.ink,
@@ -161,8 +215,9 @@ const styles = StyleSheet.create({
   register: {
     borderWidth: 1,
     borderColor: colors.rule,
-    borderRadius: 2,
+    borderRadius: 6,
     backgroundColor: colors.surface,
+    overflow: 'hidden',
   },
   emptyAccounts: {
     padding: space.x4,
@@ -222,5 +277,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'center',
+  },
+  retryButton: {
+    alignSelf: 'center',
+    minHeight: 44,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.rule,
+    borderRadius: 6,
+    backgroundColor: colors.surface,
+    paddingHorizontal: space.x4,
+    paddingVertical: space.x2,
+  },
+  retryText: {
+    color: colors.accent,
+    fontFamily: fonts.sans,
+    fontSize: sizes.small,
+    fontWeight: '600',
   },
 });

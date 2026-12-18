@@ -297,3 +297,56 @@ test('backend timingSource provenance separates explicit_clock from inferred and
   assert.deepEqual(inferredBackend.fixedSlotKeys, []);
   assert.deepEqual(inferredBackend.explicitTimes, []);
 });
+
+test('clinician-confirmed times promote non-PRN regimens into explicit reminders without inventing times or overriding SOS', () => {
+  const confirmedOd = classifyTimetableEntry(
+    {
+      medicine: 'Amlodipine',
+      dose: '5 mg',
+      frequency: 'OD',
+      duration: '5 days',
+      slots: { morning: '5 mg', afternoon: '', night: '', asNeeded: '' },
+      explicitTimes: [],
+      confirmedTimes: ['08:00'],
+      confirmedTimesBy: 'clinic',
+      timingSource: 'clinician_confirmed',
+    },
+    0,
+  );
+  assert.equal(confirmedOd.category, 'explicit');
+  assert.equal(confirmedOd.timingSource, 'clinician_confirmed');
+  assert.deepEqual(confirmedOd.confirmedTimes, ['08:00']);
+  assert.deepEqual(confirmedOd.explicitTimes, []);
+
+  const confirmedInterval = classifyTimetableEntry(
+    {
+      medicine: 'Amoxicillin',
+      dose: '500 mg',
+      frequency: 'every 8 hours',
+      duration: '5 days',
+      slots: null,
+      explicitTimes: [],
+      confirmedTimes: ['06:00', '14:00', '22:00'],
+      timingSource: 'clinician_confirmed',
+    },
+    1,
+  );
+  assert.equal(confirmedInterval.category, 'explicit');
+  assert.deepEqual(confirmedInterval.confirmedTimes, ['06:00', '14:00', '22:00']);
+
+  const sosEvenWithConfirmed = classifyTimetableEntry(
+    {
+      medicine: 'Paracetamol',
+      dose: '500 mg',
+      frequency: 'SOS',
+      duration: '3 days',
+      slots: null,
+      confirmedTimes: ['08:00'],
+      timingSource: 'clinician_confirmed',
+    },
+    2,
+  );
+  assert.equal(sosEvenWithConfirmed.category, 'as_needed');
+  assert.equal(sosEvenWithConfirmed.timingSource, 'as_needed');
+  assert.deepEqual(sosEvenWithConfirmed.confirmedTimes, []);
+});

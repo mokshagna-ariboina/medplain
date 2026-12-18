@@ -2,9 +2,11 @@
 
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 _LEADING_LIST_MARKER = re.compile(r"^\s*[-*]\s+")
+_CLOCK_24H_STRICT = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+_AS_NEEDED_FREQ = re.compile(r"\b(?:p\.?\s*r\.?\s*n\.?|sos|as\s+needed)\b", re.IGNORECASE)
 
 
 def _strip_leading_list_markers(value: str) -> str:
@@ -66,6 +68,36 @@ class Medication(SourceQuotedModel):
     with_food: bool | None = None
     plain_language_purpose: str | None = None
     explicit_times: list[str] = Field(default_factory=list)
+    confirmed_times: list[str] = Field(default_factory=list)
+    confirmed_times_by: str | None = None
+    confirmed_times_at: str | None = None
+
+    @field_validator("confirmed_times", mode="after")
+    @classmethod
+    def validate_confirmed_times(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in values:
+            item = raw.strip()
+            if not _CLOCK_24H_STRICT.fullmatch(item):
+                raise ValueError(
+                    f"confirmed_times entries must use 24-hour HH:MM format, got {raw!r}"
+                )
+            if item not in seen:
+                seen.add(item)
+                cleaned.append(item)
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_confirmed_times_not_as_needed(self) -> "Medication":
+        if self.confirmed_times and self.frequency and _AS_NEEDED_FREQ.search(self.frequency):
+            raise ValueError(
+                "SOS / PRN / as-needed medicines cannot have clinician-confirmed fixed clock times."
+            )
+        if not self.confirmed_times:
+            self.confirmed_times_by = None
+            self.confirmed_times_at = None
+        return self
 
 
 class WarningItem(SourceQuotedModel):

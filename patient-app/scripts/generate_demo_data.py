@@ -54,17 +54,18 @@ Follow-up:
 See the surgical clinic in 1 week for a wound check.
 """
 
-PATIENT_B_SOURCE = ROOT / "samples" / "discharge_001.txt"
+PATIENT_B_SOURCE = ROOT / "tests" / "fixtures" / "discharge_001.txt"
 
 check_faithfulness: Any = None
 build_fridge_sheet_pdf: Any = None
-medicine_time_cells: Any = None
+build_timetable: Any = None
 create_model_client: Any = None
 NeedsReview: Any = ()
 extract_care_plan: Any = None
 render_english: Any = None
 render_telugu: Any = None
 review: Any = None
+serialize_patient_care_plan: Any = None
 translate_plan_items: Any = None
 translation_review_reasons: Any = None
 
@@ -72,13 +73,14 @@ translation_review_reasons: Any = None
 def _configure_pipeline() -> None:
     global check_faithfulness
     global build_fridge_sheet_pdf
-    global medicine_time_cells
+    global build_timetable
     global create_model_client
     global NeedsReview
     global extract_care_plan
     global render_english
     global render_telugu
     global review
+    global serialize_patient_care_plan
     global translate_plan_items
     global translation_review_reasons
 
@@ -92,51 +94,34 @@ def _configure_pipeline() -> None:
     fridge_sheet = importlib.import_module("medplain.fridge_sheet")
     model = importlib.import_module("medplain.model")
     planner = importlib.import_module("medplain.planner")
-    render_english = importlib.import_module("medplain.render_english")
-    render_telugu = importlib.import_module("medplain.render_telugu")
     review = importlib.import_module("medplain.review")
+    timing = importlib.import_module("medplain.timing")
     translate_te = importlib.import_module("medplain.translate_te")
 
     model.GEMINI_CACHE_DIR = APP / ".cache" / "gemini"
     translate_te.TRANSLATION_CACHE_DIR = APP / ".cache" / "translate"
     check_faithfulness = check.check_faithfulness
     build_fridge_sheet_pdf = fridge_sheet.build_fridge_sheet_pdf
-    medicine_time_cells = fridge_sheet.medicine_time_cells
+    build_timetable = fridge_sheet.build_timetable
     create_model_client = model.create_model_client
     NeedsReview = planner.NeedsReview
     extract_care_plan = planner.extract_care_plan
     render_english = importlib.import_module("medplain.render_english").render_english
     render_telugu = importlib.import_module("medplain.render_telugu").render_telugu
-    review = importlib.import_module("medplain.review")
+    serialize_patient_care_plan = timing.serialize_patient_care_plan
     translate_plan_items = translate_te.translate_plan_items
     translation_review_reasons = translate_te.translation_review_reasons
 
 
-def _timetable(plan: Any) -> list[dict[str, Any]]:
-    entries = []
-    for medication in plan.medications:
-        cells = medicine_time_cells(medication)
-        entries.append(
-            {
-                "medicine": medication.name,
-                "dose": medication.dose or "",
-                "frequency": medication.frequency or "",
-                "duration": medication.duration_text
-                or (
-                    f"{medication.duration_days} days"
-                    if medication.duration_days is not None
-                    else ""
-                ),
-                "slots": dict(zip(SLOT_LABELS, cells, strict=True)) if cells is not None else None,
-            }
-        )
-    return entries
+def _timetable(plan: Any, source_text: str = "") -> list[dict[str, Any]]:
+    return list(build_timetable(plan, source_text=source_text))
 
 
 def _render_warnings(plan: Any) -> list[dict[str, str]]:
     return [
         {"text": warning.text, "source_quote": warning.source_quote}
         for warning in plan.warnings
+        if not getattr(warning, "diagnostic", False)
     ]
 
 
@@ -170,8 +155,9 @@ def _bundle(
     source_text: str,
     flags: list[str],
 ) -> dict[str, Any]:
-    timetable = _timetable(plan)
+    timetable = _timetable(plan, source_text=source_text)
     warnings = _render_warnings(plan)
+    care_plan = serialize_patient_care_plan(plan, source_text, timetable=timetable)
     return {
         "id": patient_id,
         "language": language,
@@ -182,14 +168,19 @@ def _bundle(
             "timestamp": None,
         },
         "diagnosisSummary": plan.diagnosis_summary.model_dump(),
-        "medications": [medication.model_dump() for medication in plan.medications],
+        "medications": care_plan["medications"],
         "warnings": warnings,
         "followUps": [follow_up.model_dump() for follow_up in plan.follow_ups],
         "lifestyleAdvice": [item.model_dump() for item in plan.lifestyle_advice],
+        "activity": care_plan.get("activity", []),
         "instructions": [item.model_dump() for item in plan.instructions],
         "diet": [item.model_dump() for item in plan.diet],
         "stopMedicines": [item.model_dump() for item in plan.stop_medicines],
         "woundCare": [item.model_dump() for item in plan.wound_care],
+        "otherAdvice": [item.model_dump() for item in plan.other_advice],
+        "allergies": [item.model_dump() for item in plan.allergies],
+        "restrictions": [item.model_dump() for item in plan.restrictions],
+        "conditionOnDischarge": [item.model_dump() for item in plan.condition_on_discharge],
         "continuePreviousMedications": plan.continue_previous_medications,
         "patientText": patient_text,
         "sourceText": source_text,
@@ -213,9 +204,9 @@ def generate(patient_id: str, language: str, source_text: str) -> None:
     if isinstance(plan, NeedsReview):
         raise RuntimeError(f"{patient_id}: extraction needs review; no patient data was exported.")
 
-    bilingual = patient_id == "patient-b"
+    bilingual = language == "te" or patient_id == "patient-b"
     translations = None
-    if language == "te" or bilingual:
+    if bilingual:
         translations = translate_plan_items(plan, client=client)
     english_text = render_english(plan, translations)
     reports = [check_faithfulness(plan, english_text, source_text)]
@@ -223,7 +214,7 @@ def generate(patient_id: str, language: str, source_text: str) -> None:
     if fridge_report is not reports[0]:
         reports.append(fridge_report)
     telugu_text: str | None = None
-    if language == "te" or bilingual:
+    if bilingual:
         telugu_text = render_telugu(plan, translations)
         reports.append(
             check_faithfulness(
@@ -275,6 +266,11 @@ def main() -> None:
             if patient_id == "patient-a":
                 generate(patient_id, "te", POST_SURGERY_SUMMARY)
             else:
+                if not args.patient_b_summary.is_file():
+                    raise FileNotFoundError(
+                        f"Summary file not found: {args.patient_b_summary}. "
+                        "Pass --patient-b-summary <path> to export patient-b."
+                    )
                 generate(
                     patient_id,
                     "en",

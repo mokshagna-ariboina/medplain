@@ -25,6 +25,7 @@ const COPY: Record<
     emptySchedule: string;
     explicitHeading: string;
     clockTimesLabel: string;
+    confirmedTimesLabel: string;
     dateWindowLabel: string;
     inferredHeading: string;
     asNeededHeading: string;
@@ -58,6 +59,7 @@ const COPY: Record<
     emptySchedule: 'No medicine schedule is included in this plan.',
     explicitHeading: 'Confirmed schedule times',
     clockTimesLabel: 'Exact clock times',
+    confirmedTimesLabel: 'Clinician-confirmed reminder times',
     dateWindowLabel: 'Schedule dates',
     inferredHeading: 'Daily frequency (time of day not specified)',
     asNeededHeading: 'As-needed medicines',
@@ -99,6 +101,7 @@ const COPY: Record<
     emptySchedule: 'ఈ ప్రణాళికలో మందుల సమయాల పట్టిక లేదు.',
     explicitHeading: 'నిర్ధారించిన సమయాలు',
     clockTimesLabel: 'నిర్దిష్ట సమయాలు',
+    confirmedTimesLabel: 'వైద్యులు నిర్ధారించిన రిమైండర్ సమయాలు',
     dateWindowLabel: 'మందు తేదీలు',
     inferredHeading: 'రోజువారీ మోతాదు (సమయం నిర్దిష్టంగా ఇవ్వలేదు)',
     asNeededHeading: 'అవసరమైనప్పుడు తీసుకునే మందులు',
@@ -201,6 +204,12 @@ export default function TimetableScreen() {
           <View style={styles.slotRow}>
             <Text style={styles.slotLabel}>{copy.clockTimesLabel}</Text>
             <Text style={styles.slotDose}>{item.explicitTimes.join(', ')}</Text>
+          </View>
+        ) : null}
+        {item.confirmedTimes.length > 0 ? (
+          <View style={styles.slotRow}>
+            <Text style={styles.slotLabel}>{copy.confirmedTimesLabel}</Text>
+            <Text style={styles.slotDose}>{item.confirmedTimes.join(', ')}</Text>
           </View>
         ) : null}
         {item.fixedSlotKeys.map((slotKey) => (
@@ -335,7 +344,7 @@ const styles = StyleSheet.create({
     padding: space.x4,
     borderWidth: 1,
     borderColor: colors.rule,
-    borderRadius: 2,
+    borderRadius: 6,
     backgroundColor: colors.surface,
   },
   inferredEntry: {

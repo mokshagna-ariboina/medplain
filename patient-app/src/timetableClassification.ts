@@ -18,6 +18,7 @@ export interface ClassifiedTimetableEntry {
   slots: NormalizedSlots;
   fixedSlotKeys: FixedSlotKey[];
   explicitTimes: string[];
+  confirmedTimes: string[];
   timingSource?: TimingSource;
 }
 
@@ -80,7 +81,10 @@ export function classifyTimetableEntry(
   const frequency = cleanText(entry.frequency);
   const key = timetableEntryKey(entry, index);
   const explicitTimes = Array.isArray(entry.explicitTimes)
-    ? entry.explicitTimes.filter((time): time is string => /^\d{2}:\d{2}$/.test(time))
+    ? entry.explicitTimes.filter((time): time is string => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
+    : [];
+  const confirmedTimes = Array.isArray(entry.confirmedTimes)
+    ? entry.confirmedTimes.filter((time): time is string => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
     : [];
   const timingSource = entry.timingSource;
 
@@ -94,11 +98,12 @@ export function classifyTimetableEntry(
       slots,
       fixedSlotKeys: [],
       explicitTimes: [],
+      confirmedTimes: [],
       timingSource: 'as_needed',
     };
   }
 
-  if (hasMalformedSlotValues(entry.slots) || !frequency || UNMAPPABLE_INTERVAL_PATTERN.test(frequency)) {
+  if (hasMalformedSlotValues(entry.slots) || !frequency) {
     return {
       index,
       key,
@@ -107,11 +112,43 @@ export function classifyTimetableEntry(
       slots,
       fixedSlotKeys: [],
       explicitTimes: [],
+      confirmedTimes: [],
       timingSource: 'unmapped',
     };
   }
 
   const fixedSlotKeys = FIXED_COLUMNS.filter((slotKey) => Boolean(slots[slotKey]));
+
+  if (
+    confirmedTimes.length > 0 &&
+    (timingSource === undefined || timingSource === 'clinician_confirmed')
+  ) {
+    return {
+      index,
+      key,
+      entry,
+      category: 'explicit',
+      slots,
+      fixedSlotKeys,
+      explicitTimes,
+      confirmedTimes,
+      timingSource: 'clinician_confirmed',
+    };
+  }
+
+  if (UNMAPPABLE_INTERVAL_PATTERN.test(frequency)) {
+    return {
+      index,
+      key,
+      entry,
+      category: 'unmapped',
+      slots,
+      fixedSlotKeys: [],
+      explicitTimes: [],
+      confirmedTimes: [],
+      timingSource: 'unmapped',
+    };
+  }
 
   if (timingSource === 'explicit_clock' || explicitTimes.length > 0) {
     return {
@@ -122,6 +159,7 @@ export function classifyTimetableEntry(
       slots,
       fixedSlotKeys,
       explicitTimes,
+      confirmedTimes: [],
       timingSource: 'explicit_clock',
     };
   }
@@ -136,6 +174,7 @@ export function classifyTimetableEntry(
         slots,
         fixedSlotKeys: [],
         explicitTimes: [],
+        confirmedTimes: [],
         timingSource: 'unmapped',
       };
     }
@@ -147,6 +186,7 @@ export function classifyTimetableEntry(
       slots,
       fixedSlotKeys,
       explicitTimes: [],
+      confirmedTimes: [],
       timingSource: 'explicit_period',
     };
   }
@@ -161,6 +201,7 @@ export function classifyTimetableEntry(
       slots,
       fixedSlotKeys: [],
       explicitTimes: [],
+      confirmedTimes: [],
       timingSource: 'inferred',
     };
   }
@@ -173,6 +214,7 @@ export function classifyTimetableEntry(
     slots,
     fixedSlotKeys: [],
     explicitTimes: [],
+    confirmedTimes: [],
     timingSource: 'unmapped',
   };
 }

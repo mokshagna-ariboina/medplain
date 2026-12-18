@@ -11,6 +11,7 @@ export interface WarningItem extends QuotedText {
 
 export type TimingSource =
   | 'explicit_clock'
+  | 'clinician_confirmed'
   | 'explicit_period'
   | 'inferred'
   | 'as_needed'
@@ -27,6 +28,9 @@ export interface Medication {
   source_quote: string;
   plain_language_purpose?: string | null;
   explicit_times?: string[];
+  confirmed_times?: string[];
+  confirmed_times_by?: string | null;
+  confirmed_times_at?: string | null;
   timing_source?: TimingSource;
   start_date?: string | null;
   end_date?: string | null;
@@ -51,6 +55,9 @@ export interface TimetableEntry {
     asNeeded: string;
   } | null;
   explicitTimes?: string[];
+  confirmedTimes?: string[];
+  confirmedTimesBy?: string | null;
+  confirmedTimesAt?: string | null;
   timingSource?: TimingSource;
   startDate?: string | null;
   endDate?: string | null;

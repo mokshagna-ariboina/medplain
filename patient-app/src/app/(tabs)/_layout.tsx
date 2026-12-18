@@ -1,6 +1,7 @@
 import { Redirect, Tabs, router } from 'expo-router';
 import { Platform, Pressable, StyleSheet, Text } from 'react-native';
 
+import { TAB_HEADER_COPY, performPatientLogout } from '@/accountNavigation';
 import { colors } from '@/components/PatientScreen';
 import { useCurrentPatientLanguage } from '@/hooks/useCurrentPatientBundle';
 import { useSession } from '@/state/SessionContext';
@@ -13,9 +14,9 @@ export default function TabLayout() {
     return <Redirect href="/login" />;
   }
 
+  const headerCopy = TAB_HEADER_COPY[language];
   const logOut = () => {
-    signOut();
-    router.replace('/login');
+    void performPatientLogout(signOut, (href) => router.replace(href));
   };
 
   return (
@@ -39,8 +40,8 @@ export default function TabLayout() {
           backgroundColor: colors.surface,
           borderTopColor: colors.rule,
           borderTopWidth: 1,
-          height: 52,
-          paddingTop: 8,
+          height: 56,
+          paddingTop: 6,
           paddingBottom: 8,
         },
         tabBarIconStyle: { display: 'none' },
@@ -50,11 +51,16 @@ export default function TabLayout() {
           fontSize: 12,
           fontWeight: '600',
           letterSpacing: 0.2,
-          marginBottom: 8,
         },
         headerRight: () => (
-          <Pressable accessibilityRole="button" onPress={logOut} style={styles.accountButton}>
-            <Text style={styles.accountText}>Switch account</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={headerCopy.logoutAccessibilityLabel}
+            hitSlop={6}
+            onPress={logOut}
+            style={({ pressed }) => [styles.accountButton, pressed && styles.accountButtonPressed]}
+          >
+            <Text style={styles.accountText}>{headerCopy.logoutLabel}</Text>
           </Pressable>
         ),
       }}
@@ -93,8 +99,16 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   accountButton: {
-    paddingHorizontal: 16,
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
     paddingVertical: 8,
+    marginRight: 4,
+    borderRadius: 6,
+  },
+  accountButtonPressed: {
+    backgroundColor: colors.accentSoft,
   },
   accountText: {
     ...label,

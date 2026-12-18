@@ -11,6 +11,7 @@ from medplain.schema import CarePlan, Medication
 
 TimingSource = Literal[
     "explicit_clock",
+    "clinician_confirmed",
     "explicit_period",
     "inferred",
     "as_needed",
@@ -214,10 +215,14 @@ def classify_timing_provenance(
     frequency: str | None,
     explicit_times: Sequence[str],
     slots: Mapping[str, str] | None,
+    *,
+    confirmed_times: Sequence[str] = (),
 ) -> TimingSource:
-    """Return conservative provenance describing how timetable slots were obtained."""
+    """Return conservative provenance describing how timetable and reminder times were set."""
     if is_as_needed_frequency(frequency):
         return "as_needed"
+    if confirmed_times:
+        return "clinician_confirmed"
     if explicit_times:
         return "explicit_clock"
     has_fixed_slot = bool(
@@ -232,6 +237,58 @@ def classify_timing_provenance(
     if has_fixed_slot:
         return "inferred"
     return "unmapped"
+
+
+_CONFIRMED_TOKEN_SPLIT = re.compile(r"\s*(?:,|;|\band\b)\s*", re.IGNORECASE)
+_STRICT_CONFIRMED_24H = re.compile(r"^(?P<hour>(?:[01]\d|2[0-3])):(?P<minute>[0-5]\d)$")
+_STRICT_CONFIRMED_12H = re.compile(
+    r"^(?P<hour>1[0-2]|0?[1-9])(?::(?P<minute>[0-5]\d))?\s*"
+    r"(?P<meridiem>a\.?\s*m\.?|p\.?\s*m\.?)$",
+    re.IGNORECASE,
+)
+
+
+def parse_confirmed_clock_times(raw_value: str | None) -> tuple[str, ...]:
+    """Parse clinician-entered administration clock times into canonical 24-hour HH:MM tuples.
+
+    Rejects ambiguous abbreviations (OD/BD/TDS), meal periods, or non-clock strings.
+    """
+    if raw_value is None or not raw_value.strip():
+        return ()
+
+    parts = [
+        part.strip()
+        for part in _CONFIRMED_TOKEN_SPLIT.split(raw_value.strip())
+        if part.strip()
+    ]
+    if not parts:
+        return ()
+
+    parsed: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        match_24 = _STRICT_CONFIRMED_24H.fullmatch(part)
+        if match_24:
+            formatted = f"{int(match_24.group('hour')):02d}:{int(match_24.group('minute')):02d}"
+        else:
+            match_12 = _STRICT_CONFIRMED_12H.fullmatch(part)
+            if not match_12:
+                raise ValueError(
+                    "Enter exact clock times in 24-hour HH:MM or 12-hour AM/PM format "
+                    "(for example 08:00, 20:00 or 8:00 AM, 8:00 PM), or leave blank to clear."
+                )
+            hour = int(match_12.group("hour"))
+            minute = int(match_12.group("minute") or "0")
+            meridiem = match_12.group("meridiem").replace(".", "").replace(" ", "").casefold()
+            if meridiem == "am":
+                hour_24 = 0 if hour == 12 else hour
+            else:
+                hour_24 = 12 if hour == 12 else hour + 12
+            formatted = f"{hour_24:02d}:{minute:02d}"
+        if formatted not in seen:
+            seen.add(formatted)
+            parsed.append(formatted)
+    return tuple(parsed)
 
 
 def extract_medication_date_window(
@@ -292,7 +349,16 @@ def medication_explicit_times(medication: Medication) -> list[str]:
         return []
     if medication.explicit_times:
         return list(medication.explicit_times)
+    if "explicit_times" in medication.model_fields_set:
+        return []
     return list(extract_explicit_clock_times(medication.source_quote))
+
+
+def medication_confirmed_times(medication: Medication) -> list[str]:
+    """Return clinician-confirmed HH:MM times when medication is not SOS/PRN."""
+    if is_as_needed_frequency(medication.frequency):
+        return []
+    return list(medication.confirmed_times)
 
 
 def serialize_patient_care_plan(
@@ -312,8 +378,14 @@ def serialize_patient_care_plan(
     medications: list[dict[str, Any]] = []
     for index, medication in enumerate(plan.medications):
         explicit_times = medication_explicit_times(medication)
+        confirmed_times = medication_confirmed_times(medication)
         slots = slot_lookup.get(index)
-        timing_source = classify_timing_provenance(medication.frequency, explicit_times, slots)
+        timing_source = classify_timing_provenance(
+            medication.frequency,
+            explicit_times,
+            slots,
+            confirmed_times=confirmed_times,
+        )
         start_date, end_date = extract_medication_date_window(
             medication.source_quote,
             source_text,
@@ -328,6 +400,9 @@ def serialize_patient_care_plan(
                 "route": medication.route,
                 "frequency": medication.frequency,
                 "explicit_times": explicit_times,
+                "confirmed_times": confirmed_times,
+                "confirmed_times_by": medication.confirmed_times_by if confirmed_times else None,
+                "confirmed_times_at": medication.confirmed_times_at if confirmed_times else None,
                 "timing_source": timing_source,
                 "start_date": start_date,
                 "end_date": end_date,

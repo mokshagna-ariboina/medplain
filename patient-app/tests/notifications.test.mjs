@@ -316,3 +316,99 @@ test('reconcile is idempotent, handles denial gracefully, and cancels on revocat
   assert.equal(env.scheduled.size, 0);
   assert.equal(env.getActiveRecord(), null);
 });
+
+test('clinician-confirmed times schedule reminders when unconfirmed OD/BD/TDS stay skipped, and timezone change forces clean reschedule', async () => {
+  const confirmedBundle = makeBundle({
+    id: 'patient-created-confirmed-notif',
+    medications: [
+      {
+        name: 'Amlodipine',
+        dose: '5 mg',
+        frequency: 'OD',
+        duration_days: 3,
+        duration_text: '3 days',
+        route: null,
+        with_food: null,
+        source_quote: '',
+        explicit_times: [],
+        confirmed_times: ['08:00'],
+        confirmed_times_by: 'clinic',
+        confirmed_times_at: '2026-12-18T06:00:00Z',
+        timing_source: 'clinician_confirmed',
+        start_date: '2026-12-18',
+        end_date: '2026-12-20',
+      },
+      {
+        name: 'Atorvastatin',
+        dose: '20 mg',
+        frequency: 'OD',
+        duration_days: 3,
+        duration_text: '3 days',
+        route: null,
+        with_food: null,
+        source_quote: '',
+        explicit_times: [],
+        confirmed_times: [],
+        timing_source: 'inferred',
+        start_date: '2026-12-18',
+        end_date: '2026-12-20',
+      },
+      {
+        name: 'Paracetamol',
+        dose: '500 mg',
+        frequency: 'SOS',
+        duration_days: 3,
+        duration_text: '3 days',
+        route: null,
+        with_food: null,
+        source_quote: '',
+        explicit_times: [],
+        confirmed_times: ['08:00'],
+        timing_source: 'clinician_confirmed',
+        start_date: '2026-12-18',
+        end_date: '2026-12-20',
+      },
+    ],
+  });
+
+  const morningLocal = new Date(2026, 11, 18, 7, 0, 0, 0);
+  const plan = buildNotificationPlan(confirmedBundle, 'en', morningLocal, true);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.eligibleMedicinesCount, 1);
+  assert.equal(plan.missingExplicitTimeCount, 1);
+  assert.equal(plan.excludedAsNeededCount, 1);
+  assert.deepEqual(
+    plan.triggers.map((t) => `${t.dateKey} ${t.timeText}`),
+    ['2026-12-18 08:00', '2026-12-19 08:00', '2026-12-20 08:00'],
+  );
+
+  // Verify triggers operate in local device wall-clock calendar time rather than hardcoded IST/UTC.
+  const firstTrigger = plan.triggers[0];
+  assert.equal(firstTrigger.hour, 8);
+  assert.equal(firstTrigger.minute, 0);
+
+  const env = makeMockEnvironment('granted');
+  await reconcilePatientNotifications(env.scheduler, env.storage, {
+    bundle: confirmedBundle,
+    language: 'en',
+    optedIn: true,
+    now: morningLocal,
+    requestPermissionIfNeeded: true,
+  });
+  assert.equal(env.scheduled.size, 3);
+
+  // Simulate device timezone offset shift (e.g., travelling across timezones on the same local morning).
+  const shiftedOffsetNow = new Date(morningLocal.getTime());
+  Object.defineProperty(shiftedOffsetNow, 'getTimezoneOffset', {
+    value: () => morningLocal.getTimezoneOffset() + 180,
+  });
+  const shiftedOutcome = await reconcilePatientNotifications(env.scheduler, env.storage, {
+    bundle: confirmedBundle,
+    language: 'en',
+    optedIn: true,
+    now: shiftedOffsetNow,
+  });
+  assert.equal(shiftedOutcome.status, 'scheduled');
+  assert.equal(shiftedOutcome.reusedExisting, false);
+  assert.ok(env.cancelCalls.length >= 1);
+});

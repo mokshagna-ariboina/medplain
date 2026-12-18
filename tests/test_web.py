@@ -66,8 +66,25 @@ def _result(verified: bool = True) -> RunResult:
     )
 
 
-def _post(client: TestClient, summary: str = "Patient: synthetic", translate: bool = True):
-    data = {"summary": summary}
+def _post(
+    client: TestClient,
+    summary: str = "Patient: synthetic",
+    translate: bool = True,
+    csrf_token: str | None = None,
+):
+    token = csrf_token
+    if token is None:
+        dashboard = client.get("/")
+        assert dashboard.status_code == 200
+        match = re.search(
+            r'<form[^>]*action="/run"[^>]*>.*?'
+            r'<input type="hidden" name="csrf_token" value="([^"]+)"',
+            dashboard.text,
+            re.DOTALL,
+        )
+        assert match is not None
+        token = match.group(1)
+    data = {"summary": summary, "csrf_token": token}
     if translate:
         data["translate"] = "1"
     files = {"upload": ("empty.txt", b"")}
@@ -124,6 +141,37 @@ def test_clinician_logout_clears_session_and_redirects_to_login():
     dashboard = client.get("/", follow_redirects=False)
     assert dashboard.status_code == 303
     assert dashboard.headers["location"] == "/clinician/login"
+
+
+def test_clinician_logout_rejects_missing_and_invalid_csrf_token():
+    client = TestClient(app)
+
+    # Unauthenticated POST safely redirects without throwing a CSRF error.
+    anon_resp = client.post("/clinician/logout", follow_redirects=False)
+    assert anon_resp.status_code == 303
+    assert anon_resp.headers["location"] == "/clinician/login"
+
+    csrf_token = _login(client)
+
+    missing_resp = client.post("/clinician/logout", follow_redirects=False)
+    assert missing_resp.status_code == 403
+    assert client.get("/", follow_redirects=False).status_code == 200
+
+    invalid_resp = client.post(
+        "/clinician/logout",
+        data={"csrf_token": "wrong-token"},
+        follow_redirects=False,
+    )
+    assert invalid_resp.status_code == 403
+    assert client.get("/", follow_redirects=False).status_code == 200
+
+    valid_resp = client.post(
+        "/clinician/logout",
+        data={"csrf_token": csrf_token},
+        follow_redirects=False,
+    )
+    assert valid_resp.status_code == 303
+    assert client.get("/", follow_redirects=False).status_code == 303
 
 
 def test_dashboard_submission_redirects_without_clinician_session():
@@ -215,17 +263,24 @@ def test_assigning_a_verified_run_creates_a_server_patient_account(
     monkeypatch.setattr(web, "PATIENT_ACCOUNTS_PATH", tmp_path / "patient-accounts.jsonl")
     web._ASSIGNABLE_WEB_RUNS.clear()
     client = TestClient(app)
-    _login(client)
+    csrf_token = _login(client)
     source = "Hospital discharge\nPatient: Maya Rao | age 48\nsynthetic summary"
 
-    generated = _post(client, summary=source)
+    generated = _post(client, summary=source, csrf_token=csrf_token)
 
     assert generated.status_code == 200
     assert "Assign patient" in generated.text
     assert 'value="Maya Rao"' in generated.text
+    assign_csrf = re.search(
+        r'<form[^>]*action="/assign"[^>]*>\s*'
+        r'<input type="hidden" name="csrf_token" value="([^"]+)"',
+        generated.text,
+    )
+    assert assign_csrf is not None
     assignment = client.post(
         "/assign",
         data={
+            "csrf_token": assign_csrf.group(1),
             "assignment_token": result.assignment_token,
             "patient_name": "Maya Rao",
         },
@@ -267,16 +322,17 @@ def test_flagged_assignment_stays_held_until_web_review_signoff(
     web._ASSIGNABLE_WEB_RUNS.clear()
     web._PENDING_WEB_RUNS.clear()
     client = TestClient(app)
-    _login(client)
+    csrf_token = _login(client)
     source = "Hospital discharge\nPatient: Nia Rao\nsynthetic summary"
 
-    generated = _post(client, summary=source)
+    generated = _post(client, summary=source, csrf_token=csrf_token)
     assert "Human review required before download" in generated.text
     pending = web._ASSIGNABLE_WEB_RUNS[result.assignment_token]
     web._PENDING_WEB_RUNS[result.review_token] = pending
     assigned = client.post(
         "/assign",
         data={
+            "csrf_token": csrf_token,
             "assignment_token": result.assignment_token,
             "patient_name": "Nia Rao",
         },
@@ -337,11 +393,249 @@ def test_clinical_history_disclosure_remains_expandable(monkeypatch):
 def test_run_accepts_a_pasted_summary_with_no_file(monkeypatch):
     monkeypatch.setattr(web, "run_pipeline", lambda source_text, translate: _result())
     client = TestClient(app)
-    _login(client)
+    csrf_token = _login(client)
     files = {"upload": ("", b"")}
-    response = client.post("/run", data={"summary": "Patient: synthetic"}, files=files)
+    response = client.post(
+        "/run",
+        data={"summary": "Patient: synthetic", "csrf_token": csrf_token},
+        files=files,
+    )
     assert response.status_code == 200
     assert "VERIFIED" in response.text
+
+
+def test_run_rejects_missing_and_invalid_csrf_token(monkeypatch):
+    called = False
+
+    def fail_if_called(source_text: str, translate: bool):
+        nonlocal called
+        called = True
+        return _result()
+
+    monkeypatch.setattr(web, "run_pipeline", fail_if_called)
+    client = TestClient(app)
+    csrf_token = _login(client)
+
+    missing_response = client.post("/run", data={"summary": "Patient: synthetic"})
+    assert missing_response.status_code == 403
+    assert not called
+
+    invalid_response = client.post(
+        "/run",
+        data={"summary": "Patient: synthetic", "csrf_token": "wrong-token"},
+    )
+    assert invalid_response.status_code == 403
+    assert not called
+
+    valid_response = client.post(
+        "/run",
+        data={"summary": "Patient: synthetic", "csrf_token": csrf_token},
+    )
+    assert valid_response.status_code == 200
+    assert called
+
+
+def test_assign_rejects_missing_and_invalid_csrf_token(tmp_path: Path, monkeypatch):
+    result = _result()
+    result.english_plan = "Take medicines as directed."
+    result.telugu_plan = "సూచించినట్లు మందులు తీసుకోండి."
+    result.fridge_sheet_data_uri = "data:application/pdf;base64,JVBERi0xLjQ="
+    monkeypatch.setattr(web, "run_pipeline", lambda source_text, translate: result)
+    accounts_path = tmp_path / "patient-accounts.jsonl"
+    monkeypatch.setattr(web, "PATIENT_ACCOUNTS_PATH", accounts_path)
+    web._ASSIGNABLE_WEB_RUNS.clear()
+
+    client = TestClient(app)
+    csrf_token = _login(client)
+    generated = _post(
+        client,
+        summary="Hospital\nPatient: Sara Rao\nsynthetic",
+        csrf_token=csrf_token,
+    )
+    assert generated.status_code == 200
+
+    missing_resp = client.post(
+        "/assign",
+        data={"assignment_token": result.assignment_token, "patient_name": "Sara Rao"},
+    )
+    assert missing_resp.status_code == 403
+    assert not accounts_path.exists()
+
+    invalid_resp = client.post(
+        "/assign",
+        data={
+            "csrf_token": "wrong-token",
+            "assignment_token": result.assignment_token,
+            "patient_name": "Sara Rao",
+        },
+    )
+    assert invalid_resp.status_code == 403
+    assert not accounts_path.exists()
+
+    valid_resp = client.post(
+        "/assign",
+        data={
+            "csrf_token": csrf_token,
+            "assignment_token": result.assignment_token,
+            "patient_name": "Sara Rao",
+        },
+    )
+    assert valid_resp.status_code == 200
+    assert accounts_path.exists()
+    web._ASSIGNABLE_WEB_RUNS.clear()
+
+
+def test_successful_assignment_navigation_links_without_duplicate_submission(
+    tmp_path: Path,
+    monkeypatch,
+):
+    accounts_path = tmp_path / "patient-accounts.jsonl"
+    result = _result()
+    result.english_plan = "Take 1 tablet daily."
+    result.telugu_plan = "రోజుకు ఒక మాత్ర తీసుకోండి."
+    result.fridge_sheet_data_uri = "data:application/pdf;base64,JVBERi0xLjQ="
+    monkeypatch.setattr(web, "run_pipeline", lambda source_text, translate: result)
+    monkeypatch.setattr(web, "PATIENT_ACCOUNTS_PATH", accounts_path)
+    web._ASSIGNABLE_WEB_RUNS.clear()
+
+    client = TestClient(app)
+    csrf_token = _login(client)
+    generated = _post(
+        client,
+        summary="Hospital\nPatient: Arjun Verma\nsynthetic",
+        csrf_token=csrf_token,
+    )
+    assert generated.status_code == 200
+
+    assigned = client.post(
+        "/assign",
+        data={
+            "csrf_token": csrf_token,
+            "assignment_token": result.assignment_token,
+            "patient_name": "Arjun Verma",
+        },
+    )
+    assert assigned.status_code == 200
+    assert "Patient account created" in assigned.text
+    assert "Arjun Verma can now sign in from the patient app." in assigned.text
+    assert 'href="/">Back to Dashboard</a>' in assigned.text
+    assert 'href="#assigned-accounts">View Assigned Patients</a>' in assigned.text
+    assert 'id="assigned-accounts"' in assigned.text
+
+    nav_block = re.search(
+        r'<nav class="assignment__actions"[^>]*>(.*?)</nav>',
+        assigned.text,
+        flags=re.DOTALL,
+    )
+    assert nav_block is not None
+    assert "<form" not in nav_block.group(1)
+    assert 'action="/assign"' not in nav_block.group(1)
+
+    stored_records = web.patient_store.read_patient_accounts(accounts_path)
+    assert len(stored_records) == 1
+    created_id = stored_records[0]["id"]
+    assert created_id.startswith("patient-created-")
+    assert created_id in assigned.text
+
+    # Following "Back to Dashboard" (GET /) returns the clean dashboard without duplicate creation.
+    dashboard = client.get("/")
+    assert dashboard.status_code == 200
+    assert "Patient account created" not in dashboard.text
+    assert 'id="assigned-accounts"' in dashboard.text
+    assert created_id in dashboard.text
+    assert len(web.patient_store.read_patient_accounts(accounts_path)) == 1
+
+    # Re-submitting the already consumed token is safely rejected and keeps account count at 1.
+    resubmit = client.post(
+        "/assign",
+        data={
+            "csrf_token": csrf_token,
+            "assignment_token": result.assignment_token,
+            "patient_name": "Arjun Verma",
+        },
+    )
+    assert resubmit.status_code == 400
+    assert "no longer available to assign" in resubmit.text
+    assert len(web.patient_store.read_patient_accounts(accounts_path)) == 1
+
+    # API patients list reflects the exact single created patient ID.
+    api_created = [
+        patient
+        for patient in client.get("/api/patients").json()["patients"]
+        if patient["dataId"].startswith("patient-created-")
+    ]
+    assert [patient["id"] for patient in api_created] == [created_id]
+    web._ASSIGNABLE_WEB_RUNS.clear()
+
+
+def test_failed_assignment_preserves_error_feedback_without_done_navigation(
+    tmp_path: Path,
+    monkeypatch,
+):
+    accounts_path = tmp_path / "patient-accounts.jsonl"
+    result = _result()
+    result.english_plan = "Take 1 tablet daily."
+    result.telugu_plan = "రోజుకు ఒక మాత్ర తీసుకోండి."
+    result.fridge_sheet_data_uri = "data:application/pdf;base64,JVBERi0xLjQ="
+    monkeypatch.setattr(web, "run_pipeline", lambda source_text, translate: result)
+    monkeypatch.setattr(web, "PATIENT_ACCOUNTS_PATH", accounts_path)
+    web._ASSIGNABLE_WEB_RUNS.clear()
+
+    client = TestClient(app)
+    csrf_token = _login(client)
+    generated = _post(
+        client,
+        summary="Hospital\nPatient: Priya Nair\nsynthetic",
+        csrf_token=csrf_token,
+    )
+    assert generated.status_code == 200
+
+    blank_name = client.post(
+        "/assign",
+        data={
+            "csrf_token": csrf_token,
+            "assignment_token": result.assignment_token,
+            "patient_name": "   ",
+        },
+    )
+    assert blank_name.status_code == 400
+    assert "Enter a patient name of 1 to 200 characters." in blank_name.text
+    assert "Patient account created" not in blank_name.text
+    assert "Back to Dashboard" not in blank_name.text
+    assert "View Assigned Patients" not in blank_name.text
+    assert not accounts_path.exists()
+
+    def failing_assign(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(web.patient_store, "assign_patient_record", failing_assign)
+    store_error = client.post(
+        "/assign",
+        data={
+            "csrf_token": csrf_token,
+            "assignment_token": result.assignment_token,
+            "patient_name": "Priya Nair",
+        },
+    )
+    assert store_error.status_code == 500
+    assert "Could not assign this plan: disk full" in store_error.text
+    assert "Patient account created" not in store_error.text
+    assert "Back to Dashboard" not in store_error.text
+    assert "View Assigned Patients" not in store_error.text
+
+    unknown_token = client.post(
+        "/assign",
+        data={
+            "csrf_token": csrf_token,
+            "assignment_token": "missing-token",
+            "patient_name": "Priya Nair",
+        },
+    )
+    assert unknown_token.status_code == 400
+    assert "no longer available to assign" in unknown_token.text
+    assert "Back to Dashboard" not in unknown_token.text
+    assert "View Assigned Patients" not in unknown_token.text
+    web._ASSIGNABLE_WEB_RUNS.clear()
 
 
 def test_run_separates_reloaded_diagnostics_from_patient_advice(monkeypatch):
@@ -520,6 +814,7 @@ def test_flagged_plan_api_returns_reasons_without_artifacts(monkeypatch):
     result.telugu_plan = "Do not return this Telugu plan."
     result.timetable = [{"medicine": "Metformin"}]
     result.fridge_sheet_data_uri = "data:application/pdf;base64,secret"
+    result.care_plan = {"diagnosis_summary": {"text": "Secret"}}
     monkeypatch.setattr(web, "run_pipeline", lambda source_text, translate: result)
 
     response = TestClient(app).post(
@@ -540,6 +835,7 @@ def test_flagged_plan_api_returns_reasons_without_artifacts(monkeypatch):
         "telugu_plan",
         "timetable",
         "fridge_sheet",
+        "carePlan",
     }.intersection(data)
 
 

@@ -50,6 +50,16 @@ export function formatLocalDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+export function getLocalTimezoneKey(now: Date = new Date()): string {
+  let zone = '';
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    zone = '';
+  }
+  return `${zone}@offset=${now.getTimezoneOffset()}`;
+}
+
 export function parseLocalDateKey(dateKey: string): { year: number; month: number; day: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
   if (!match) return null;
@@ -99,6 +109,7 @@ function localizedGenericCopy(language: PatientLanguage): { title: string; body:
 interface CandidateMedicine {
   frequency: string;
   explicitTimes: string[];
+  confirmedTimes: string[];
   timingSource?: TimingSource;
   startDate: string | null;
   endDate: string | null;
@@ -112,9 +123,12 @@ function extractCandidates(bundle: PatientBundle): CandidateMedicine[] {
       const frequency = (med.frequency ?? timetableItem?.frequency ?? '').trim();
       const explicitTimes =
         med.explicit_times ?? timetableItem?.explicitTimes ?? [];
+      const confirmedTimes =
+        med.confirmed_times ?? timetableItem?.confirmedTimes ?? [];
       return {
         frequency,
         explicitTimes,
+        confirmedTimes,
         timingSource: med.timing_source ?? timetableItem?.timingSource,
         startDate: med.start_date ?? timetableItem?.startDate ?? bundle.planIssuedDate ?? null,
         endDate: med.end_date ?? timetableItem?.endDate ?? null,
@@ -126,11 +140,129 @@ function extractCandidates(bundle: PatientBundle): CandidateMedicine[] {
   return bundle.timetable.map((entry) => ({
     frequency: entry.frequency.trim(),
     explicitTimes: Array.isArray(entry.explicitTimes) ? entry.explicitTimes : [],
+    confirmedTimes: Array.isArray(entry.confirmedTimes) ? entry.confirmedTimes : [],
     timingSource: entry.timingSource,
     startDate: entry.startDate ?? bundle.planIssuedDate ?? null,
     endDate: entry.endDate ?? null,
     durationDays: null,
   }));
+}
+
+interface ScheduledSlotSpec {
+  kind: 'daily' | 'date';
+  dateKey: string | null;
+  hour: number;
+  minute: number;
+  timeText: string;
+}
+
+function addSlotIfAbsent(
+  uniqueSlotMap: Map<string, ScheduledSlotSpec>,
+  slotKey: string,
+  slot: ScheduledSlotSpec,
+): void {
+  if (!uniqueSlotMap.has(slotKey)) {
+    uniqueSlotMap.set(slotKey, slot);
+  }
+}
+
+function collectCandidateNotificationSlots(
+  med: CandidateMedicine,
+  now: Date,
+  todayKey: string,
+  uniqueSlotMap: Map<string, ScheduledSlotSpec>,
+): 'added' | 'as_needed' | 'missing_timing' | 'expired' {
+  if (med.timingSource === 'as_needed' || AS_NEEDED_RE.test(med.frequency)) {
+    return 'as_needed';
+  }
+
+  const validExplicitTimes = med.explicitTimes
+    .map((t) => t.trim())
+    .filter((t) => HH_MM_RE.test(t));
+  const validConfirmedTimes = med.confirmedTimes
+    .map((t) => t.trim())
+    .filter((t) => HH_MM_RE.test(t));
+
+  // Only explicit_clock or clinician_confirmed entries may produce scheduled reminders.
+  // Never infer clock times from OD, BD, TDS, meal periods, or unmapped schedules.
+  let validTimes: string[] = [];
+  if (med.timingSource === 'clinician_confirmed') {
+    validTimes = validConfirmedTimes;
+  } else if (med.timingSource === 'explicit_clock') {
+    validTimes = validExplicitTimes;
+  } else if (med.timingSource === undefined) {
+    validTimes = validConfirmedTimes.length > 0 ? validConfirmedTimes : validExplicitTimes;
+  }
+  if (validTimes.length === 0) {
+    return 'missing_timing';
+  }
+
+  const effectiveStart =
+    med.startDate && parseLocalDateKey(med.startDate) ? med.startDate : null;
+  let effectiveEnd = med.endDate && parseLocalDateKey(med.endDate) ? med.endDate : null;
+  if (effectiveEnd === null && effectiveStart !== null && med.durationDays && med.durationDays > 0) {
+    effectiveEnd = addDaysToLocalDateKey(effectiveStart, med.durationDays - 1);
+  }
+
+  if (effectiveEnd !== null && effectiveEnd < todayKey) {
+    return 'expired';
+  }
+
+  // A course with durationDays needs a reliable start date; never invent one.
+  if (effectiveStart === null && med.durationDays && med.durationDays > 0) {
+    return 'missing_timing';
+  }
+
+  let addedAnyTrigger = false;
+  const hasBoundedWindow =
+    effectiveEnd !== null || (effectiveStart !== null && effectiveStart > todayKey);
+
+  for (const timeText of validTimes) {
+    const match = HH_MM_RE.exec(timeText);
+    if (!match) continue;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+
+    if (!hasBoundedWindow) {
+      addSlotIfAbsent(uniqueSlotMap, `daily:${timeText}`, {
+        kind: 'daily',
+        dateKey: null,
+        hour,
+        minute,
+        timeText,
+      });
+      addedAnyTrigger = true;
+      continue;
+    }
+
+    const windowStart =
+      effectiveStart !== null && effectiveStart > todayKey ? effectiveStart : todayKey;
+    const horizonCap = addDaysToLocalDateKey(todayKey, MAX_FINITE_SCHEDULE_DAYS - 1) ?? windowStart;
+    const windowEnd =
+      effectiveEnd !== null && effectiveEnd < horizonCap ? effectiveEnd : horizonCap;
+
+    if (windowStart > windowEnd) {
+      continue;
+    }
+    let cursor: string | null = windowStart;
+    while (cursor !== null && cursor <= windowEnd) {
+      const triggerAt = buildLocalTriggerDate(cursor, hour, minute);
+      if (triggerAt.getTime() > now.getTime()) {
+        addSlotIfAbsent(uniqueSlotMap, `date:${cursor}:${timeText}`, {
+          kind: 'date',
+          dateKey: cursor,
+          hour,
+          minute,
+          timeText,
+        });
+        addedAnyTrigger = true;
+      }
+      cursor = addDaysToLocalDateKey(cursor, 1);
+    }
+  }
+
+  if (addedAnyTrigger) return 'added';
+  return effectiveEnd === todayKey ? 'expired' : 'missing_timing';
 }
 
 /**
@@ -181,103 +313,14 @@ export function buildNotificationPlan(
   let excludedAsNeededCount = 0;
   let missingExplicitTimeCount = 0;
   let expiredCount = 0;
-
-  const uniqueSlotMap = new Map<
-    string,
-    { kind: 'daily' | 'date'; dateKey: string | null; hour: number; minute: number; timeText: string }
-  >();
+  const uniqueSlotMap = new Map<string, ScheduledSlotSpec>();
 
   for (const med of candidates) {
-    if (med.timingSource === 'as_needed' || AS_NEEDED_RE.test(med.frequency)) {
-      excludedAsNeededCount += 1;
-      continue;
-    }
-
-    const validTimes = med.explicitTimes
-      .map((t) => t.trim())
-      .filter((t) => HH_MM_RE.test(t));
-
-    // Only explicit_clock entries (or legacy explicit HH:MM arrays when timingSource omitted) are eligible.
-    const allowedBySource =
-      med.timingSource === undefined || med.timingSource === 'explicit_clock';
-    if (!allowedBySource || validTimes.length === 0) {
-      missingExplicitTimeCount += 1;
-      continue;
-    }
-
-    let effectiveStart = med.startDate && parseLocalDateKey(med.startDate) ? med.startDate : null;
-    let effectiveEnd = med.endDate && parseLocalDateKey(med.endDate) ? med.endDate : null;
-    if (effectiveEnd === null && effectiveStart !== null && med.durationDays && med.durationDays > 0) {
-      effectiveEnd = addDaysToLocalDateKey(effectiveStart, med.durationDays - 1);
-    }
-
-    if (effectiveEnd !== null && effectiveEnd < todayKey) {
-      expiredCount += 1;
-      continue;
-    }
-
-    // If a course has durationDays without an explicit start date, we cannot invent a past start date,
-    // so only treat today as start if bundle.planIssuedDate was available; otherwise mark ambiguous.
-    if (effectiveStart === null && med.durationDays && med.durationDays > 0) {
-      missingExplicitTimeCount += 1;
-      continue;
-    }
-
-    let medAddedAnyTrigger = false;
-    for (const timeText of validTimes) {
-      const match = HH_MM_RE.exec(timeText);
-      if (!match) continue;
-      const hour = Number(match[1]);
-      const minute = Number(match[2]);
-
-      if (effectiveEnd !== null || (effectiveStart !== null && effectiveStart > todayKey)) {
-        const windowStart =
-          effectiveStart !== null && effectiveStart > todayKey ? effectiveStart : todayKey;
-        const horizonCap = addDaysToLocalDateKey(todayKey, MAX_FINITE_SCHEDULE_DAYS - 1) ?? windowStart;
-        const windowEnd =
-          effectiveEnd !== null && effectiveEnd < horizonCap ? effectiveEnd : horizonCap;
-
-        if (windowStart > windowEnd) {
-          continue;
-        }
-        let cursor: string | null = windowStart;
-        while (cursor !== null && cursor <= windowEnd) {
-          const triggerAt = buildLocalTriggerDate(cursor, hour, minute);
-          if (triggerAt.getTime() > now.getTime()) {
-            const slotKey = `date:${cursor}:${timeText}`;
-            if (!uniqueSlotMap.has(slotKey)) {
-              uniqueSlotMap.set(slotKey, {
-                kind: 'date',
-                dateKey: cursor,
-                hour,
-                minute,
-                timeText,
-              });
-            }
-            medAddedAnyTrigger = true;
-          }
-          cursor = addDaysToLocalDateKey(cursor, 1);
-        }
-      } else {
-        const slotKey = `daily:${timeText}`;
-        if (!uniqueSlotMap.has(slotKey)) {
-          uniqueSlotMap.set(slotKey, {
-            kind: 'daily',
-            dateKey: null,
-            hour,
-            minute,
-            timeText,
-          });
-        }
-        medAddedAnyTrigger = true;
-      }
-    }
-
-    if (medAddedAnyTrigger) {
-      eligibleMedicinesCount += 1;
-    } else if (effectiveEnd === todayKey) {
-      expiredCount += 1;
-    }
+    const outcome = collectCandidateNotificationSlots(med, now, todayKey, uniqueSlotMap);
+    if (outcome === 'added') eligibleMedicinesCount += 1;
+    else if (outcome === 'as_needed') excludedAsNeededCount += 1;
+    else if (outcome === 'expired') expiredCount += 1;
+    else missingExplicitTimeCount += 1;
   }
 
   if (eligibleMedicinesCount === 0) {
@@ -308,8 +351,9 @@ export function buildNotificationPlan(
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(0, MAX_SCHEDULED_TRIGGERS);
 
+  const timezoneKey = getLocalTimezoneKey(now);
   const signatureCore = orderedSlots.map(([key]) => key).join('|');
-  const signature = `ready:${bundle.id}:${language}:${signatureCore}`;
+  const signature = `ready:${bundle.id}:${language}:${timezoneKey}:${signatureCore}`;
 
   const triggers: PlannedNotificationTrigger[] = orderedSlots.map(([slotKey, slot]) => ({
     identifier: `${MEDPLAN_NOTIFICATION_ID_PREFIX}${bundle.id}:${slotKey}`,

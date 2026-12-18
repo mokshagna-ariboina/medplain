@@ -1,24 +1,28 @@
 import { Link, Stack } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 
 import { colors } from '@/components/PatientScreen';
 
 export default function NotFoundScreen() {
   return (
-    <>
-      <Stack.Screen options={{ title: 'Oops!' }} />
+    <SafeAreaView style={styles.safeArea}>
+      <Stack.Screen options={{ title: 'Screen not found' }} />
       <View style={styles.container}>
         <Text style={styles.title}>This screen was not found.</Text>
 
-        <Link href="/" style={styles.link}>
-          <Text style={styles.linkText}>Return to sign in</Text>
+        <Link href="/login" style={styles.link}>
+          <Text style={styles.linkText}>Return to demo account selection</Text>
         </Link>
       </View>
-    </>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.paper,
+  },
   container: {
     flex: 1,
     alignItems: 'center',
@@ -27,15 +31,20 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
-    fontWeight: 'bold',
+    fontWeight: '600',
     color: colors.ink,
+    textAlign: 'center',
   },
   link: {
-    marginTop: 15,
-    paddingVertical: 15,
+    marginTop: 16,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    justifyContent: 'center',
   },
   linkText: {
-    fontSize: 14,
+    fontSize: 15,
+    fontWeight: '600',
     color: colors.accent,
   },
 });

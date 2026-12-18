@@ -74,9 +74,20 @@ function isTimetableEntry(item: unknown): item is TimetableEntry {
   const explicitTimesValid =
     item.explicitTimes === undefined ||
     (Array.isArray(item.explicitTimes) && item.explicitTimes.every((t) => typeof t === 'string'));
+  const confirmedTimesValid =
+    item.confirmedTimes === undefined ||
+    (Array.isArray(item.confirmedTimes) && item.confirmedTimes.every((t) => typeof t === 'string'));
+  const confirmedMetaValid =
+    (item.confirmedTimesBy === undefined ||
+      item.confirmedTimesBy === null ||
+      typeof item.confirmedTimesBy === 'string') &&
+    (item.confirmedTimesAt === undefined ||
+      item.confirmedTimesAt === null ||
+      typeof item.confirmedTimesAt === 'string');
   const timingSourceValid =
     item.timingSource === undefined ||
     item.timingSource === 'explicit_clock' ||
+    item.timingSource === 'clinician_confirmed' ||
     item.timingSource === 'explicit_period' ||
     item.timingSource === 'inferred' ||
     item.timingSource === 'as_needed' ||
@@ -84,7 +95,7 @@ function isTimetableEntry(item: unknown): item is TimetableEntry {
   const datesValid =
     (item.startDate === undefined || item.startDate === null || typeof item.startDate === 'string') &&
     (item.endDate === undefined || item.endDate === null || typeof item.endDate === 'string');
-  return slotsValid && explicitTimesValid && timingSourceValid && datesValid;
+  return slotsValid && explicitTimesValid && confirmedTimesValid && confirmedMetaValid && timingSourceValid && datesValid;
 }
 
 function isBackendCarePlan(value: unknown): value is BackendCarePlan {
@@ -151,12 +162,36 @@ function parsePatientAccount(value: unknown): DemoAccount {
   };
 }
 
-export async function fetchPatientAccounts(): Promise<DemoAccount[]> {
-  const base = process.env.EXPO_PUBLIC_MEDPLAIN_API_URL?.trim().replace(/\/+$/, '');
-  if (!base || !/^https?:\/\/[^/?#]+$/.test(base)) {
-    throw new Error('Set EXPO_PUBLIC_MEDPLAIN_API_URL to the demo server address.');
-  }
+export type AccountSyncStatus = 'synced' | 'empty' | 'not_configured' | 'error';
 
+export type ApiConfigState =
+  | { status: 'not_configured' }
+  | { status: 'invalid'; message: string }
+  | { status: 'configured'; baseUrl: string };
+
+export interface PatientSyncResult {
+  status: Exclude<AccountSyncStatus, 'error'>;
+  accounts: DemoAccount[];
+  serverCreatedCount: number;
+}
+
+export function readApiConfig(rawUrl: string | undefined = process.env.EXPO_PUBLIC_MEDPLAIN_API_URL): ApiConfigState {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return { status: 'not_configured' };
+  }
+  const baseUrl = trimmed.replace(/\/+$/, '');
+  if (!/^https?:\/\/[^/?#]+$/.test(baseUrl)) {
+    return {
+      status: 'invalid',
+      message:
+        'EXPO_PUBLIC_MEDPLAIN_API_URL must be an http:// or https:// base URL (for example http://127.0.0.1:8000).',
+    };
+  }
+  return { status: 'configured', baseUrl };
+}
+
+async function fetchAccountsFromBaseUrl(base: string): Promise<DemoAccount[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -185,4 +220,34 @@ export async function fetchPatientAccounts(): Promise<DemoAccount[]> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function fetchPatientAccounts(): Promise<DemoAccount[]> {
+  const config = readApiConfig();
+  if (config.status !== 'configured') {
+    throw new Error('Set EXPO_PUBLIC_MEDPLAIN_API_URL to the demo server address.');
+  }
+  return fetchAccountsFromBaseUrl(config.baseUrl);
+}
+
+export async function syncPatientAccounts(): Promise<PatientSyncResult> {
+  const config = readApiConfig();
+  if (config.status === 'not_configured') {
+    return {
+      status: 'not_configured',
+      accounts: mergePatientAccounts([]),
+      serverCreatedCount: 0,
+    };
+  }
+  if (config.status === 'invalid') {
+    throw new Error(config.message);
+  }
+  const serverAccounts = await fetchAccountsFromBaseUrl(config.baseUrl);
+  const accounts = mergePatientAccounts(serverAccounts);
+  const serverCreatedCount = accounts.filter((account) => account.isCreated).length;
+  return {
+    status: serverCreatedCount > 0 ? 'synced' : 'empty',
+    accounts,
+    serverCreatedCount,
+  };
 }

@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import {
   createContext,
   useCallback,
@@ -14,8 +15,9 @@ import { refreshAccountsState, resolvePatientBundleForAccount } from '@/carePlan
 import { resolvePatientBundle } from '@/data/plans';
 import {
   BUNDLED_PATIENT_ACCOUNTS,
-  fetchPatientAccounts,
   mergePatientAccounts,
+  syncPatientAccounts,
+  type AccountSyncStatus,
   type DemoAccount,
   type PatientDataId,
   type PatientLanguage,
@@ -35,6 +37,8 @@ interface SessionValue {
   accounts: DemoAccount[];
   accountsLoading: boolean;
   accountsLoaded: boolean;
+  accountsSyncStatus: AccountSyncStatus;
+  serverCreatedCount: number;
   accountsError: string | null;
   refreshAccounts: () => Promise<void>;
   signIn: (user: DemoAccount) => void;
@@ -64,6 +68,24 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function resolvePatientBundleAndLanguage(
+  patientId: PatientDataId,
+  accounts: readonly DemoAccount[],
+  patientLanguages: Partial<Record<PatientDataId, PatientLanguage>>,
+) {
+  const bundle = resolvePatientBundleForAccount(
+    patientId,
+    accounts,
+    resolvePatientBundle(patientId),
+  );
+  const language =
+    patientLanguages[patientId] ??
+    accounts.find((account) => account.dataId === patientId)?.language ??
+    bundle?.language ??
+    'en';
+  return { bundle, language };
+}
+
 export function SessionProvider({ children }: PropsWithChildren) {
   const [currentUser, setCurrentUser] = useState<DemoAccount | null>(null);
   const [currentPatientId, setCurrentPatientId] = useState<PatientDataId | null>(null);
@@ -72,6 +94,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
   );
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const [accountsSyncStatus, setAccountsSyncStatus] = useState<AccountSyncStatus>('not_configured');
+  const [serverCreatedCount, setServerCreatedCount] = useState(0);
   const [accountsError, setAccountsError] = useState<string | null>(null);
   const [patientLanguages, setPatientLanguages] = useState<
     Partial<Record<PatientDataId, PatientLanguage>>
@@ -84,6 +108,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [localDataLoaded, setLocalDataLoaded] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [foregroundTick, setForegroundTick] = useState(0);
   const accountRequest = useRef<Promise<void> | null>(null);
   const storageQueue = useRef<Promise<void>>(Promise.resolve());
   const accountsRef = useRef<DemoAccount[]>(accounts);
@@ -159,13 +184,26 @@ export function SessionProvider({ children }: PropsWithChildren) {
     const request = refreshAccountsState(
       accountsRef.current,
       currentPatientIdRef.current,
-      fetchPatientAccounts,
+      syncPatientAccounts,
       mergePatientAccounts,
     )
       .then((outcome) => {
         setAccounts(outcome.accounts);
-        if (outcome.error === null && outcome.refreshedCurrentUser) {
-          setCurrentUser(outcome.refreshedCurrentUser);
+        setAccountsSyncStatus(outcome.syncStatus);
+        setServerCreatedCount(outcome.serverCreatedCount);
+        if (outcome.error === null && currentPatientIdRef.current) {
+          if (outcome.refreshedCurrentUser) {
+            setCurrentUser(outcome.refreshedCurrentUser);
+          } else if (outcome.refreshedCurrentUser === null) {
+            setCurrentUser(null);
+            setCurrentPatientId(null);
+            setNotificationOutcome(null);
+            setNotificationError(null);
+            void cancelDeviceNotifications().catch(() => undefined);
+            setAccountsError('This patient account is no longer available on the server.');
+            setAccountsLoaded(true);
+            return;
+          }
         }
         setAccountsError(outcome.error);
         setAccountsLoaded(true);
@@ -192,6 +230,17 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setForegroundTick((tick) => tick + 1);
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!localDataLoaded) return;
     let active = true;
 
@@ -209,16 +258,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
       };
     }
 
-    const bundle = resolvePatientBundleForAccount(
+    const { bundle, language } = resolvePatientBundleAndLanguage(
       currentPatientId,
       accounts,
-      resolvePatientBundle(currentPatientId),
+      patientLanguages,
     );
-    const language =
-      patientLanguages[currentPatientId] ??
-      accounts.find((account) => account.dataId === currentPatientId)?.language ??
-      bundle?.language ??
-      'en';
     const optedIn = Boolean(notificationOptIns[currentPatientId]);
 
     void syncPatientNotifications({
@@ -242,23 +286,18 @@ export function SessionProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [accounts, currentPatientId, localDataLoaded, notificationOptIns, patientLanguages]);
+  }, [accounts, currentPatientId, foregroundTick, localDataLoaded, notificationOptIns, patientLanguages]);
 
   const setPatientNotificationsEnabled = useCallback(
     async (id: PatientDataId, enabled: boolean) => {
       setNotificationBusy(true);
       setNotificationError(null);
       try {
-        const bundle = resolvePatientBundleForAccount(
+        const { bundle, language } = resolvePatientBundleAndLanguage(
           id,
           accountsRef.current,
-          resolvePatientBundle(id),
+          patientLanguages,
         );
-        const language =
-          patientLanguages[id] ??
-          accountsRef.current.find((account) => account.dataId === id)?.language ??
-          bundle?.language ??
-          'en';
 
         const outcome = await syncPatientNotifications({
           bundle,
@@ -304,6 +343,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
       accounts,
       accountsLoading,
       accountsLoaded,
+      accountsSyncStatus,
+      serverCreatedCount,
       accountsError,
       refreshAccounts,
       signIn,
@@ -323,6 +364,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
       accountsError,
       accountsLoaded,
       accountsLoading,
+      accountsSyncStatus,
+      serverCreatedCount,
       currentPatientId,
       currentUser,
       localDataLoaded,

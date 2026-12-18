@@ -307,6 +307,9 @@
     <button class="toast-alert__close" type="button" onclick="dismissDashToast()" aria-label="Close alert">&times;</button>
   </div>
   {% endif %}
+  {% if account_notice %}
+  <div class="clinical-card account-notice" role="status">{{ account_notice }}</div>
+  {% endif %}
 
   {% if result %}
 
@@ -355,6 +358,7 @@
         </section>
         <dialog class="assignment-dialog" id="assignment-dialog" aria-labelledby="assignment-title">
           <form method="post" action="/assign">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="assignment_token" value="{{ result.assignment_token }}">
             <p class="label">New patient account</p>
             <h2 id="assignment-title">Assign patient</h2>
@@ -374,6 +378,10 @@
             <p class="what">Patient account created</p>
             <p class="who">{{ result.assigned_patient }} can now sign in from the patient app.</p>
           </div>
+          <nav class="assignment__actions" aria-label="Post-assignment navigation">
+            <a class="btn btn--quiet" href="/">Back to Dashboard</a>
+            <a class="btn" href="#assigned-accounts">View Assigned Patients</a>
+          </nav>
         </section>
         {% endif %}
         {% if result.panels %}<div><dt>Languages</dt><dd>{{ result.panels|length }}</dd></div>{% endif %}
@@ -541,7 +549,7 @@
         </div>
         {% if clinician_name and result.edit_token and item.editable_kind %}
         <details class="trace-edit">
-          <summary>Clinician correction</summary>
+          <summary>{{ 'Confirm reminder clock times' if item.editable_kind == 'confirmed_times' else 'Clinician correction' }}</summary>
           <form class="trace-edit__form" method="post" action="/correct">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="edit_token" value="{{ result.edit_token }}">
@@ -553,11 +561,13 @@
                 <option value="false" {% if 'without food' in item.current_value|lower %}selected{% endif %}>Take without food</option>
                 <option value="unknown">Not specified</option>
               </select>
+              {% elif item.editable_kind == 'confirmed_times' %}
+              <input type="text" name="corrected_value" value="{{ item.raw_current_value }}" placeholder="08:00, 20:00 (or 8:00 AM; blank clears)" aria-label="Clinician-confirmed reminder times for {{ item.field_label }}">
               {% else %}
               <input type="text" name="corrected_value" value="{{ item.raw_current_value }}" required aria-label="Corrected value for {{ item.field_label }}">
               {% endif %}
-              <input type="text" name="correction_note" placeholder="Clinician reason for correction" required aria-label="Reason for correcting {{ item.field_label }}">
-              <button class="btn btn--quiet" type="submit">Save correction</button>
+              <input type="text" name="correction_note" placeholder="Clinician reason / confirmation note" required aria-label="Reason for correcting {{ item.field_label }}">
+              <button class="btn btn--quiet" type="submit">{{ 'Confirm times' if item.editable_kind == 'confirmed_times' else 'Save correction' }}</button>
             </div>
           </form>
         </details>
@@ -746,12 +756,13 @@
   </section>
 
   {% endif %}
-  {% if clinician_name and assigned_accounts %}
+  {% if clinician_name and (assigned_accounts or account_notice) %}
   <section class="clinical-card" id="assigned-accounts" aria-labelledby="assigned-accounts-heading">
     <div class="clinical-card__head">
       <h2 id="assigned-accounts-heading">Assigned patient accounts</h2>
-      <p class="clinical-disclaimer">Clinicians can immediately hold, revoke, or restore patient-app access to server-assigned plans.</p>
+      <p class="clinical-disclaimer">Clinicians can hold/revoke or restore patient-app access, or delete an account to remove it from active use while retaining audit history.</p>
     </div>
+    {% if assigned_accounts %}
     <div class="trace-list">
       {% for acct in assigned_accounts %}
       <div class="account-row">
@@ -764,21 +775,49 @@
             {% if acct.assigned_at %}<span>Assigned: {{ acct.assigned_at }}</span>{% endif %}
           </div>
         </div>
-        {% if acct.revoked %}
-        <form method="post" action="/patients/{{ acct.id }}/restore" style="margin:0;">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="btn btn--quiet" type="submit">Clear revocation</button>
-        </form>
-        {% else %}
-        <form method="post" action="/patients/{{ acct.id }}/revoke" style="margin:0; display:flex; gap:8px; align-items:center;">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="reason" value="Held by clinician for review.">
-          <button class="btn btn--quiet" type="submit">Hold / Revoke plan</button>
-        </form>
-        {% endif %}
+        <div class="account-actions">
+          {% if acct.revoked %}
+          <form method="post" action="/patients/{{ acct.id }}/restore" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn--quiet" type="submit">Clear revocation</button>
+          </form>
+          {% else %}
+          <form method="post" action="/patients/{{ acct.id }}/revoke" style="margin:0; display:flex; gap:8px; align-items:center;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="reason" value="Held by clinician for review.">
+            <button class="btn btn--quiet" type="submit">Hold / Revoke plan</button>
+          </form>
+          {% endif %}
+          <button
+            class="btn btn--danger"
+            type="button"
+            data-delete-open="delete-dialog-{{ acct.id }}"
+          >Delete</button>
+        </div>
+        <dialog
+          class="assignment-dialog"
+          id="delete-dialog-{{ acct.id }}"
+          aria-labelledby="delete-title-{{ acct.id }}"
+        >
+          <form method="post" action="/patients/{{ acct.id }}/delete">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <p class="label">Remove from active use</p>
+            <h2 id="delete-title-{{ acct.id }}">Delete patient account?</h2>
+            <p class="clinical-disclaimer">
+              <strong>{{ acct.name }}</strong> (<span class="mono">{{ acct.id }}</span>) will be removed from the active clinician list and excluded from the patient app. Existing review and provenance audit history remains preserved.
+            </p>
+            <div class="assignment-dialog__actions">
+              <button class="btn btn--quiet" type="button" data-delete-close="delete-dialog-{{ acct.id }}">Cancel</button>
+              <button class="btn btn--danger" type="submit">Confirm delete</button>
+            </div>
+          </form>
+        </dialog>
       </div>
       {% endfor %}
     </div>
+    {% else %}
+    <p class="clinical-disclaimer">No active server-created patient accounts.</p>
+    {% endif %}
   </section>
   {% endif %}
   <section id="recent-runs-section" hidden style="margin:28px 0 44px; background:#ffffff; border-radius:22px; padding:26px 30px; border:1px solid rgba(15,92,69,0.10); box-shadow:0 16px 40px rgba(15,92,69,0.06);">
@@ -814,6 +853,24 @@
   if (closeAssign && assignDialog) {
     closeAssign.addEventListener('click', () => assignDialog.close());
   }
+  document.querySelectorAll('[data-delete-open]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const dialogId = button.getAttribute('data-delete-open');
+      const dialog = dialogId ? document.getElementById(dialogId) : null;
+      if (dialog && typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      }
+    });
+  });
+  document.querySelectorAll('[data-delete-close]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const dialogId = button.getAttribute('data-delete-close');
+      const dialog = dialogId ? document.getElementById(dialogId) : null;
+      if (dialog && typeof dialog.close === 'function') {
+        dialog.close();
+      }
+    });
+  });
 
   // Intake form helpers
   const summaryText = document.getElementById('summary-text');

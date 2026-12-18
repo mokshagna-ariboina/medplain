@@ -2491,16 +2491,3 @@ def extract_care_plan(
             update={"warnings": [*extraction.warnings, *diagnostic_warnings]}
         )
     return _resolve_extraction(extraction, source_text, segments_by_id)
-
-
-def _medication_needs_review(
-    raw_model_output: str,
-    reason: str,
-    backfilled_plan: CarePlan | None = None,
-) -> NeedsReview:
-    return NeedsReview(
-        needs_review=True,
-        raw_model_output=f"{raw_model_output}\n\nNEEDS_REVIEW: {reason}",
-        reason=reason,
-        backfilled_plan=backfilled_plan,
-    )

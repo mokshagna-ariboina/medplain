@@ -355,6 +355,15 @@ input[type="file"] {
   border: 1px solid var(--accent-line);
 }
 .btn--quiet:hover { background: var(--accent-soft); border-color: var(--accent); }
+.btn--danger {
+  background: var(--surface);
+  color: var(--alert);
+  border: 1px solid var(--alert-line);
+}
+.btn--danger:hover {
+  background: var(--alert-soft);
+  border-color: var(--alert);
+}
 
 /* ---------- verdict band ---------- */
 
@@ -491,7 +500,19 @@ input[type="file"] {
   font-weight: 600;
 }
 .assignment .who { color: var(--ink-3); font-size: var(--t-sm); }
-.assignment--done { background: var(--accent-soft); }
+.assignment--done { background: var(--accent-soft); flex-wrap: wrap; }
+.assignment__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  align-items: center;
+}
+.assignment__actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
 .assignment-dialog {
   width: min(540px, calc(100% - 32px));
   border: 1px solid var(--rule-strong);
@@ -1314,6 +1335,19 @@ body {
   border-radius: 12px;
   padding: 12px 14px;
   background: var(--paper);
+}
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.account-notice {
+  margin-bottom: var(--s3);
+  padding: 12px 16px;
+  border-left: 4px solid var(--accent);
+  font-size: var(--t-sm);
+  color: var(--ink);
 }
 
 @media (max-width: 900px) {
